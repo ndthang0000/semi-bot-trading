@@ -205,3 +205,109 @@ shows one setup, prefers FTMO as its representative, and one FTMO review complet
 the setup while retaining separate per-account execution and P&L details.
 This version supports live execution and pure evaluator tests. Historical backtest
 engine does not simulate human-created line histories. Replay hides live creation.
+
+## Local MCP on DEV
+
+The MCP connects to the DEV API over loopback. In the PowerShell window used
+to start the DEV API, set `LINE_REACTION_AGENT_TOKEN` to a random secret of at
+least 32 characters and `LINE_REACTION_AGENT_ACCOUNT` to the authorized account
+label. The API uses the symbol from `trading.toml`. Set
+`LINE_REACTION_AGENT_ALLOW_DRAFTS=true` in the DEV API process to allow Draft
+creation. Restart the DEV API after changing these settings.
+
+In a separate PowerShell window in the DEV checkout, install the optional MCP
+dependencies and provide the same token to Codex:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e '.[mcp]'
+$env:LINE_REACTION_AGENT_TOKEN = Read-Host 'DEV agent token' -MaskInput
+$devRoot = (Get-Location).Path.Replace('\', '/')
+$mcpArgs = ConvertTo-Json -Compress -InputObject @(
+    '-m', 'semi_bot_trading.line_reaction_mcp', '--api-url', 'http://127.0.0.1:8001'
+)
+codex -c "mcp_servers.line_reaction.command='$devRoot/.venv/Scripts/python.exe'" `
+      -c 'mcp_servers.line_reaction.env_vars=["LINE_REACTION_AGENT_TOKEN"]' `
+      -c "mcp_servers.line_reaction.args=$mcpArgs"
+```
+
+The default server exposes context, closed candles, scoped Line details and
+`get_trade_details` by internal trade ID or MT5 ticket. Trade details include the
+worker's persisted SL and partial history, linked Line, and queued management
+commands. These details come from stored records. The worker heartbeat supplies
+aggregate broker counts.
+
+Add
+`'--allow-draft-writes'` to the end of the argument array on DEV to expose
+`create_line_draft`. Supply a stable `request_id` for each proposal and reuse that
+ID for retries. The API also checks its own write switch and scopes request
+IDs by symbol and account. Omitting `config` uses Session Price recovery. The
+tool creates a normal chart-visible Draft with an expiry; arming and cancellation
+remain available through the existing dashboard workflow.
+
+`get_line_reaction_context` exposes data age and freshness for the closed M15
+candle, quote and worker heartbeat. `analysis_ready` requires a closed M15 candle
+at most 15 minutes old, a quote and heartbeat at most 60 seconds old, an
+online worker and a positive ATR(14) on M15 and H1. The API exposes the
+reasons analysis is blocked in `analysis_blockers`.
+
+### DEV runner and Codex history
+
+From the DEV checkout with the API listening on loopback port 8001 and a signed-in
+Codex CLI, run one review, enable polling, or view the journal:
+
+```powershell
+.\.venv\Scripts\python.exe -m semi_bot_trading.line_reaction_runner
+.\.venv\Scripts\python.exe -m semi_bot_trading.line_reaction_runner --watch
+.\.venv\Scripts\python.exe -m semi_bot_trading.line_reaction_runner --recent
+```
+
+The runner gets the token from the environment or `.env.api`. It checks the
+latest M15 close every 10 seconds in watch mode. For an eligible run, it requests
+one expanded snapshot with up to 600 closed M15 candles and 300 closed H1
+candles. The candle histories end at the selected M15 close. Current quotes
+and worker state come from the time of the snapshot.
+
+- `swing_zigzag` includes persisted swing highs and lows on both timeframes, plus
+  the alternating ZigZag points. The confirming candle must have closed by
+  the selected M15 close.
+- `ema` includes the last 12 EMA 34 and EMA 200 samples per timeframe. Calculation
+  uses up to 1,000 earlier warm-up candles per timeframe. These bars are used
+  on the server and stay out of the payload.
+- `volume_profile` includes the previous and current broker day profiles from
+  closed M1 tick volume, using the dashboard's range and profile logic. It
+  contains POC, VAH, VAL and 24 price rows with a 70% value area. A profile
+  reports `unavailable` with a reason if its M1 data or session boundary is missing.
+  Raw M1 candles stay on the server.
+
+The runner
+uses `trade-manager` when a Line Reaction position or pending order exists
+and `line-reaction-operator` when there is no bot exposure. If worker counts
+disagree with records or another playbook has exposure, the runner waits.
+
+`var/line-reaction-agent.sqlite3` keeps the snapshot, result and Codex
+`thread_id` per account, symbol and M15 close. A stale candle is skipped,
+missed candles are not backfilled, and a started run is not automatically
+retried after interruption. The Codex session is persistent. Reopen it with
+`codex resume <thread_id>` under the same Codex profile.
+
+The runner only reads the trading API. It offers proposals for human review.
+It starts manually and has no scheduled Windows task.
+
+### Demo account on the home deployment
+
+Use a separate account label for the Exness USD demo. Set
+`MT5_REQUIRE_USD_DEMO=true` in its worker environment. The worker verifies the
+connected MT5 login, server, demo mode and USD currency before execution and
+focuses its automatic entries on Line Reaction.
+
+Set `LINE_REACTION_AGENT_DEMO_LOGIN` and `LINE_REACTION_AGENT_DEMO_SERVER` in the
+backend environment alongside the agent account label and token. The scheduled
+runner uses `--arm-demo --api-url http://127.0.0.1:8000`. For a structured
+`PROPOSE_LINES` decision, it validates each proposal and submits it to the
+scoped demo API. The API creates and arms the Line atomically. It requires a
+fresh matching USD account snapshot, an enabled worker with no bot exposure,
+and the current closed M15 candle. A matching active Line or a stale candle can
+prevent arming. The journal records API results alongside the Codex decision.
+The model receives no API token or broker credentials. Trade-manager decisions
+continue to be proposals. The worker applies normal entry and risk gates to
+future reactions on armed Lines.

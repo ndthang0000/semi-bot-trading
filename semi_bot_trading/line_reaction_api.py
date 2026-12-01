@@ -73,6 +73,60 @@ def _expiry(body, now):
     return expires.isoformat()
 
 
+def create_line_draft(
+    conn, body: LineCreate, now: datetime, *, verify_replay: bool = False, legacy_request_id: str | None = None,
+    legacy_default_config: LineConfig | None = None,
+    arm_demo_guard=None,
+):
+    """Persist a Draft with the same transaction and lifecycle for API and MCP callers."""
+    conn.execute("BEGIN IMMEDIATE")
+    if body.client_request_id:
+        existing = conn.execute(
+            "SELECT client_group_id,id FROM line_reaction_plans WHERE client_request_id=? ORDER BY created_at LIMIT 1",
+            (body.client_request_id,),
+        ).fetchone()
+        replay_config = body.config
+        if existing is None and legacy_request_id is not None:
+            existing = conn.execute(
+                """SELECT client_group_id,id FROM line_reaction_plans
+                   WHERE client_request_id=? AND symbol=? AND account_label=? ORDER BY created_at LIMIT 1""",
+                (legacy_request_id, body.symbol, body.account_labels[0]),
+            ).fetchone()
+            if legacy_default_config is not None:
+                replay_config = legacy_default_config
+        if existing:
+            rows = _fetch_group(conn, existing["client_group_id"] or existing["id"])
+            conn.rollback()
+            if verify_replay and (
+                {row["account_label"] for row in rows} != set(body.account_labels)
+                or any(
+                    row["symbol"] != body.symbol or row["direction"] != body.direction or row["price"] != body.price
+                    or LineConfig.model_validate_json(row["config_json"]) != replay_config
+                    or (dt(row["expires_at"]) - dt(row["created_at"])) != timedelta(minutes=body.expires_in_minutes or 360)
+                    for row in rows
+                )
+            ):
+                raise HTTPException(409, "Request ID already used for a different or removed Line")
+            return _group_api(rows)
+    _validate_accounts(conn, body.account_labels)
+    if arm_demo_guard is not None:
+        arm_demo_guard(conn)
+    expires_at = _expiry(body, now)
+    group_id = str(uuid.uuid4())
+    for label in body.account_labels:
+        conn.execute("""INSERT INTO line_reaction_plans
+            (id,client_group_id,symbol,account_label,direction,price,status,config_json,expires_at,created_at,updated_at,
+             visual_start,visual_end,client_request_id,armed_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (str(uuid.uuid4()), group_id, body.symbol, label, body.direction, body.price,
+             "armed" if arm_demo_guard is not None else "draft", body.config.model_dump_json(),
+             expires_at, now.isoformat(), now.isoformat(), body.visual_start, body.visual_end,
+             body.client_request_id, now.isoformat() if arm_demo_guard is not None else None))
+    result = _group_api(_fetch_group(conn, group_id))
+    conn.commit()
+    return result
+
+
 def register_line_routes(app, config, require_auth):
     @app.get("/api/line-reactions")
     def list_lines(_: str = Depends(require_auth)):
@@ -103,30 +157,8 @@ def register_line_routes(app, config, require_auth):
     def create_line(body: LineCreate, _: str = Depends(require_auth)):
         if body.symbol != config.symbol:
             raise HTTPException(422, "Unsupported symbol")
-        now = datetime.now(timezone.utc)
-        group_id = str(uuid.uuid4())
         with closing(connect(config.database)) as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            if body.client_request_id:
-                existing = conn.execute(
-                    "SELECT client_group_id,id FROM line_reaction_plans WHERE client_request_id=? ORDER BY created_at LIMIT 1",
-                    (body.client_request_id,),
-                ).fetchone()
-                if existing:
-                    identifier = existing["client_group_id"] or existing["id"]
-                    conn.rollback()
-                    return _group_api(_fetch_group(conn, identifier))
-            _validate_accounts(conn, body.account_labels)
-            expires_at = _expiry(body, now)
-            for label in body.account_labels:
-                conn.execute("""INSERT INTO line_reaction_plans
-                    (id,client_group_id,symbol,account_label,direction,price,status,config_json,expires_at,created_at,updated_at,visual_start,visual_end,client_request_id)
-                    VALUES (?,?,?,?,?,?,'draft',?,?,?,?,?,?,?)""",
-                    (str(uuid.uuid4()), group_id, body.symbol, label, body.direction, body.price,
-                     body.config.model_dump_json(), expires_at, now.isoformat(), now.isoformat(),
-                     body.visual_start, body.visual_end, body.client_request_id))
-            conn.commit()
-            return _group_api(_fetch_group(conn, group_id))
+            return create_line_draft(conn, body, datetime.now(timezone.utc))
 
     @app.patch("/api/line-reactions/{identifier}")
     def edit_line(identifier: str, body: LineCreate, _: str = Depends(require_auth)):

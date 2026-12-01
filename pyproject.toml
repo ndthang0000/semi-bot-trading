@@ -16,6 +16,9 @@ dependencies = [
 [project.scripts]
 semi-bot = "semi_bot_trading.cli:main"
 
+[project.optional-dependencies]
+mcp = ["mcp>=1.19,<2"]
+
 [build-system]
 requires = ["setuptools>=69", "wheel"]
 build-backend = "setuptools.build_meta"

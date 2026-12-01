@@ -19,6 +19,7 @@ class MT5Credentials:
     server: str
     path: str | None = None
     server_utc_offset_hours: float = 0.0
+    require_usd_demo: bool = False
 
 
 def mt5_server_timestamp_to_utc(timestamp: int | float, server_utc_offset_hours: float = 0.0) -> datetime:
@@ -88,6 +89,20 @@ class MT5BrokerClient:
         ok = self.mt5.initialize(**kwargs)
         if not ok:
             raise RuntimeError(f"MT5 initialize failed: {self.mt5.last_error()}")
+        self.verify_demo_account()
+
+    def verify_demo_account(self) -> None:
+        if not self.credentials.require_usd_demo:
+            return
+        account = self.mt5.account_info()
+        if (account is None or account.login != self.credentials.login
+                or account.server.casefold() != self.credentials.server.casefold()
+                or account.trade_mode != self.mt5.ACCOUNT_TRADE_MODE_DEMO or account.currency != "USD"):
+            raise RuntimeError("Refusing MT5 operation: expected the configured USD demo account")
+
+    def send_order(self, payload: dict[str, Any]):
+        self.verify_demo_account()
+        return self.mt5.order_send(payload)
 
     def shutdown(self) -> None:
         self.mt5.shutdown()
@@ -170,7 +185,7 @@ class MT5BrokerClient:
             "type_time": self.mt5.ORDER_TIME_GTC,
             "type_filling": self.order_filling_mode(request.broker_symbol),
         }
-        result = self.mt5.order_send(payload)
+        result = self.send_order(payload)
         if result is None:
             raise RuntimeError(f"MT5 order_send failed: {self.mt5.last_error()}")
         data = result._asdict()
@@ -251,7 +266,7 @@ class MT5BrokerClient:
                 payload["type_time"] = self.mt5.ORDER_TIME_SPECIFIED
                 payload["expiration"] = int(broker_expires_at.timestamp())
                 uses_broker_expiration = True
-        result = self.mt5.order_send(payload)
+        result = self.send_order(payload)
         if result is None:
             raise RuntimeError(f"MT5 order_send failed: {self.mt5.last_error()}")
         data = result._asdict()
@@ -276,7 +291,7 @@ class MT5BrokerClient:
                 "MT5 rejected specified expiration for %s; retrying pending order as GTC",
                 request.broker_symbol,
             )
-            result = self.mt5.order_send(fallback_payload)
+            result = self.send_order(fallback_payload)
             if result is None:
                 raise RuntimeError(f"MT5 order_send GTC fallback failed: {self.mt5.last_error()}")
             data = result._asdict()
@@ -302,6 +317,7 @@ class MT5BrokerClient:
 
     def get_account_info(self) -> dict[str, Any]:
         """Return key account metrics: balance, equity, margin, free_margin, profit."""
+        self.verify_demo_account()
         info = self.mt5.account_info()
         if info is None:
             raise RuntimeError(f"MT5 account_info failed: {self.mt5.last_error()}")
@@ -392,7 +408,7 @@ class MT5BrokerClient:
                 "symbol": broker_symbol,
                 "comment": comment[:31],
             }
-            result = self.mt5.order_send(payload)
+            result = self.send_order(payload)
             if result is None:
                 raise RuntimeError(f"MT5 cancel order failed: {self.mt5.last_error()}")
             data = result._asdict()
@@ -415,7 +431,7 @@ class MT5BrokerClient:
             "symbol": broker_symbol,
             "comment": comment[:31],
         }
-        result = self.mt5.order_send(payload)
+        result = self.send_order(payload)
         if result is None:
             raise RuntimeError(f"MT5 cancel order failed: {self.mt5.last_error()}")
         data = result._asdict()
@@ -491,7 +507,7 @@ class MT5BrokerClient:
                 "type_time": self.mt5.ORDER_TIME_GTC,
                 "type_filling": filling_mode,
             }
-            result = self.mt5.order_send(payload)
+            result = self.send_order(payload)
             if result is None:
                 raise RuntimeError(f"MT5 close position failed: {self.mt5.last_error()}")
             data = result._asdict()
@@ -604,7 +620,7 @@ class MT5BrokerClient:
             "type_time": self.mt5.ORDER_TIME_GTC,
             "type_filling": self.order_filling_mode(broker_symbol),
         }
-        result = self.mt5.order_send(payload)
+        result = self.send_order(payload)
         if result is None:
             raise RuntimeError(f"MT5 partial close failed: {self.mt5.last_error()}")
         data = result._asdict()
@@ -634,7 +650,7 @@ class MT5BrokerClient:
             "magic": magic,
             "comment": comment[:31],
         }
-        result = self.mt5.order_send(payload)
+        result = self.send_order(payload)
         if result is None:
             raise RuntimeError(f"MT5 modify SL/TP failed: {self.mt5.last_error()}")
         data = result._asdict()

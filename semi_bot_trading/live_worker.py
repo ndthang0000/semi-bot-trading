@@ -76,6 +76,7 @@ def run_live_worker(config: AppConfig, env: RuntimeEnv, *, once: bool = False) -
         server=env.mt5_server,
         path=env.mt5_path,
         server_utc_offset_hours=env.mt5_server_utc_offset_hours,
+        require_usd_demo=env.mt5_require_usd_demo,
     )
     client = MT5BrokerClient(credentials)
 
@@ -1149,6 +1150,8 @@ def snapshot_spread(
 
 
 def run_live_iteration(config: AppConfig, env: RuntimeEnv, client: MT5BrokerClient, state: LiveWorkerState) -> None:
+    if env.mt5_require_usd_demo:
+        client.verify_demo_account()
     state.loop_count += 1
     now = datetime.now(UTC)
     broker_symbol: str = state.broker_symbol or ""
@@ -1173,8 +1176,9 @@ def run_live_iteration(config: AppConfig, env: RuntimeEnv, client: MT5BrokerClie
             sync_filled_pending_orders(conn, config, env, client, broker_symbol)
             if ftmo_news_guard is None:
                 cancel_zone_reaction_session_orders(conn, config, env, client, broker_symbol)
-            process_manual_ai_plans(conn, config, env, client, broker_symbol, now)
-            process_quick_orders(conn, config, env, client, broker_symbol, now)
+            if not env.mt5_require_usd_demo:
+                process_manual_ai_plans(conn, config, env, client, broker_symbol, now)
+                process_quick_orders(conn, config, env, client, broker_symbol, now)
         if broker_symbol:
             sync_closed_positions(conn, config, env, client, broker_symbol)
             if ftmo_news_guard is None:
@@ -1208,7 +1212,7 @@ def run_live_iteration(config: AppConfig, env: RuntimeEnv, client: MT5BrokerClie
             except Exception:
                 liquidity_candidates = []
                 logger.warning("Could not evaluate live liquidity sweep zones", exc_info=True)
-            if liquidity_candidates:
+            if liquidity_candidates and not env.mt5_require_usd_demo:
                 queue_setup_alerts(conn, config, env, liquidity_candidates)
                 maybe_execute_candidates(conn, config, env, client, liquidity_candidates, broker_symbol)
         latest_m15 = latest_closed_candle_time(conn, config.symbol, config.strategy.timeframe)
@@ -1236,7 +1240,7 @@ def run_live_iteration(config: AppConfig, env: RuntimeEnv, client: MT5BrokerClie
         if blackout:
             _upsert_news_regime(conn, config, blackout)
 
-        if latest_m15 is not None:
+        if latest_m15 is not None and not env.mt5_require_usd_demo:
             # Closed H1/M15 updates drive detectors, but setup evaluation must run
             # every poll. Otherwise a worker that has already processed the
             # latest closed candle can miss a setup that becomes eligible after

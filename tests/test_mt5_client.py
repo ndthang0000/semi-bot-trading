@@ -168,6 +168,7 @@ class MT5BotOwnershipTest(unittest.TestCase):
         mt5.order_send.return_value = send_result
         client = MT5BrokerClient.__new__(MT5BrokerClient)
         client.mt5 = mt5
+        client.credentials = MT5Credentials(123, "secret", "Test-Server")
         client.ensure_symbol = MagicMock()
 
         results = client.cancel_pending_orders("XAUUSD", magic=7)
@@ -188,6 +189,7 @@ class MT5BotOwnershipTest(unittest.TestCase):
         mt5.order_send.return_value = send_result
         client = MT5BrokerClient.__new__(MT5BrokerClient)
         client.mt5 = mt5
+        client.credentials = MT5Credentials(123, "secret", "Test-Server")
         client.ensure_symbol = MagicMock()
 
         results = client.cancel_pending_orders("XAUUSD", magic=None)
@@ -212,6 +214,7 @@ class MT5BotOwnershipTest(unittest.TestCase):
         mt5.order_send.return_value = send_result
         client = MT5BrokerClient.__new__(MT5BrokerClient)
         client.mt5 = mt5
+        client.credentials = MT5Credentials(123, "secret", "Test-Server")
         client.ensure_symbol = MagicMock()
         client.order_filling_mode = MagicMock(return_value=0)
         client.current_price_for_side = MagicMock(return_value=4000.0)
@@ -220,6 +223,22 @@ class MT5BotOwnershipTest(unittest.TestCase):
 
         self.assertEqual(2, len(results))
         self.assertEqual([11, 22], [call.args[0]["position"] for call in mt5.order_send.call_args_list])
+
+
+class MT5DemoGuardTest(unittest.TestCase):
+    def test_rechecks_login_server_mode_and_currency_before_order_send(self):
+        client = MT5BrokerClient.__new__(MT5BrokerClient)
+        client.mt5 = MagicMock(ACCOUNT_TRADE_MODE_DEMO=0)
+        client.credentials = MT5Credentials(42, "secret", "Exness-MT5Trial6", require_usd_demo=True)
+        demo = dict(login=42, server="Exness-MT5Trial6", trade_mode=0, currency="USD")
+        for wrong in ({"login": 99}, {"server": "Exness-MT5Real36"}, {"trade_mode": 2}, {"currency": "USC"}):
+            client.mt5.account_info.return_value = SimpleNamespace(**(demo | wrong))
+            with self.assertRaisesRegex(RuntimeError, "expected the configured USD demo"):
+                client.send_order({"action": 1})
+        client.mt5.order_send.assert_not_called()
+        client.mt5.account_info.return_value = SimpleNamespace(**demo)
+        client.send_order({"action": 1})
+        client.mt5.order_send.assert_called_once()
 
 
 class MT5LimitOrderExpirationTest(unittest.TestCase):

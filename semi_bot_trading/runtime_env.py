@@ -46,6 +46,7 @@ class RuntimeEnv:
     environment: str
     # Optional account-level override. None keeps the selected profile default.
     max_daily_loss_pct: float | None = None
+    mt5_require_usd_demo: bool = False
     # Weekend risk controls
     weekend_flatten_enabled: bool = True
     weekend_flatten_timezone: str = "America/New_York"
@@ -123,6 +124,7 @@ def load_runtime_env(dotenv_path: Path | str = ".env") -> RuntimeEnv:
         account_balance_scale=env_float("ACCOUNT_BALANCE_SCALE"),
         risk_per_trade_pct=env_float("RISK_PER_TRADE_PCT"),
         max_daily_loss_pct=env_float("MAX_DAILY_LOSS_PCT"),
+        mt5_require_usd_demo=env_text("MT5_REQUIRE_USD_DEMO", "").lower() in TRUE_VALUES,
         secret_key=env_text("SECRET_KEY", "") or "",
         admin_username=env_text("ADMIN_USERNAME", "admin") or "admin",
         admin_password_hash=env_text("ADMIN_PASSWORD_HASH"),

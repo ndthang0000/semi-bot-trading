@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from sqlite3 import Connection
 from typing import Any
 
 
 MAX_SOURCE_BARS = 5_000
+VOLUME_PROFILE_SESSION_LOOKBACK_BARS = 5_000
+VOLUME_PROFILE_SESSION_GAP = timedelta(minutes=30)
+MIN_PREVIOUS_BROKER_DAY_M1_BARS = 6 * 60
 DEFAULT_SETTINGS: dict[str, Any] = {
     "rows": 24,
     "value_area_pct": 70.0,
@@ -22,6 +25,29 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 
 class VolumeProfileError(ValueError):
     pass
+
+
+def broker_day_session_opens(rows) -> list[datetime]:
+    return [
+        datetime.fromisoformat(current["open_time"])
+        for previous, current in zip(rows, rows[1:])
+        if (datetime.fromisoformat(current["open_time"]) - datetime.fromisoformat(previous["close_time"])
+            >= VOLUME_PROFILE_SESSION_GAP)
+    ]
+
+
+def previous_broker_day_range(rows, session_opens: list[datetime]) -> tuple[datetime, datetime, int] | None:
+    if not session_opens:
+        return None
+    boundaries = [datetime.fromisoformat(rows[0]["open_time"]), *session_opens]
+    boundaries = [moment.replace(minute=0, second=0, microsecond=0) for moment in boundaries]
+    end = boundaries[-1]
+    times = [datetime.fromisoformat(row["open_time"]) for row in rows]
+    for start in reversed(boundaries[:-1]):
+        count = sum(start <= moment < end for moment in times)
+        if count >= MIN_PREVIOUS_BROKER_DAY_M1_BARS:
+            return start, end, count
+    return None
 
 
 @dataclass
@@ -83,19 +109,25 @@ def calculate_fixed_range_profile(
     start: datetime,
     end: datetime,
     settings: dict[str, Any] | None = None,
+    closed_as_of: datetime | None = None,
 ) -> dict[str, Any]:
     if end <= start:
         raise VolumeProfileError("Volume Profile end must be after start")
     normalized = normalize_volume_profile_settings(settings)
+    close_filter = "AND close_time <= ?" if closed_as_of is not None else ""
+    params = (symbol, start.isoformat(), end.isoformat())
+    if closed_as_of is not None:
+        params += (closed_as_of.isoformat(),)
     rows = conn.execute(
-        """
+        f"""
         SELECT open_time, open, high, low, close, volume
         FROM candles
         WHERE symbol = ? AND timeframe = 'M1' AND open_time >= ? AND open_time < ?
+        {close_filter}
         ORDER BY open_time ASC
         LIMIT ?
         """,
-        (symbol, start.isoformat(), end.isoformat(), MAX_SOURCE_BARS + 1),
+        (*params, MAX_SOURCE_BARS + 1),
     ).fetchall()
     if not rows:
         raise VolumeProfileError("M1 volume data is not ready for this range")

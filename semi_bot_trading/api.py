@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import logging
 import os
 import uuid
 from datetime import UTC, date, datetime, timedelta
@@ -90,13 +91,13 @@ from .strategy.h1_impulse_retest_v1 import (
     h1_impulse_preview_config_from_strategy,
     revalidate_h1_impulse_order,
 )
-from .volume_profile import VolumeProfileError, calculate_fixed_range_profile, normalize_volume_profile_settings
+from .volume_profile import (
+    VOLUME_PROFILE_SESSION_LOOKBACK_BARS, VolumeProfileError, broker_day_session_opens,
+    calculate_fixed_range_profile, normalize_volume_profile_settings, previous_broker_day_range,
+)
 
 
 MAX_CHART_LIMIT = 15_000
-MIN_PREVIOUS_BROKER_DAY_M1_BARS = 6 * 60
-VOLUME_PROFILE_SESSION_GAP = timedelta(minutes=30)
-VOLUME_PROFILE_SESSION_LOOKBACK_BARS = 5_000
 MAX_REVIEW_ATTACHMENT_BYTES = 5 * 1024 * 1024
 REVIEW_ATTACHMENT_KINDS = {"entry", "exit", "review", "manual"}
 
@@ -2995,36 +2996,19 @@ def create_app(config_path: Path | str = DEFAULT_CONFIG_PATH, env_path: Path | s
                 status_code=409,
                 detail="Previous broker day is not ready; wait for M1 candle sync",
             )
-        session_starts: list[datetime] = []
-        for previous, current in zip(rows, rows[1:]):
-            previous_close = datetime.fromisoformat(previous["close_time"])
-            current_open = datetime.fromisoformat(current["open_time"])
-            if current_open - previous_close >= VOLUME_PROFILE_SESSION_GAP:
-                session_starts.append(current_open.replace(minute=0, second=0, microsecond=0))
+        session_starts = broker_day_session_opens(rows)
         if not session_starts:
             raise HTTPException(
                 status_code=409,
                 detail="Previous broker day is not ready; no completed M1 session boundary was found",
             )
-        range_end = session_starts[-1]
-        earliest = datetime.fromisoformat(rows[0]["open_time"]).replace(minute=0, second=0, microsecond=0)
-        candidate_starts = [earliest, *session_starts[:-1]]
-        range_start = None
-        source_bar_count = 0
-        for candidate in reversed(candidate_starts):
-            candidate_count = sum(
-                candidate <= datetime.fromisoformat(item["open_time"]) < range_end
-                for item in rows
-            )
-            if candidate_count >= MIN_PREVIOUS_BROKER_DAY_M1_BARS:
-                range_start = candidate
-                source_bar_count = candidate_count
-                break
-        if range_start is None:
+        previous_range = previous_broker_day_range(rows, session_starts)
+        if previous_range is None:
             raise HTTPException(
                 status_code=409,
                 detail="Previous broker day is not ready; the completed M1 session is too short",
             )
+        range_start, range_end, source_bar_count = previous_range
         return {
             "symbol": symbol,
             "preset": "previous_broker_day",
@@ -3060,13 +3044,10 @@ def create_app(config_path: Path | str = DEFAULT_CONFIG_PATH, env_path: Path | s
                 status_code=409,
                 detail="Current trading session is not ready; wait for M1 candle sync",
             )
-        session_first = None
-        for previous, current in zip(rows, rows[1:]):
-            previous_close = datetime.fromisoformat(previous["close_time"])
-            current_open = datetime.fromisoformat(current["open_time"])
-            if current_open - previous_close >= VOLUME_PROFILE_SESSION_GAP:
-                session_first = current_open
-        if session_first is None:
+        session_opens = broker_day_session_opens(rows)
+        if session_opens:
+            session_first = session_opens[-1]
+        else:
             session_first = datetime.fromisoformat(live_day["open_time"]) if live_day is not None else datetime.fromisoformat(rows[0]["open_time"])
         range_start = session_first.replace(minute=0, second=0, microsecond=0)
         session_rows = [row for row in rows if datetime.fromisoformat(row["open_time"]) >= range_start]
@@ -3357,6 +3338,26 @@ def create_app(config_path: Path | str = DEFAULT_CONFIG_PATH, env_path: Path | s
 
     from .line_reaction_api import register_line_routes
     register_line_routes(app, config, require_auth)
+    agent_token = os.environ.get("LINE_REACTION_AGENT_TOKEN", "").strip()
+    agent_account = os.environ.get("LINE_REACTION_AGENT_ACCOUNT", "").strip()
+    if agent_token or agent_account:
+        if len(agent_token) < 32 or not agent_account:
+            logging.getLogger(__name__).warning(
+                "Line Reaction agent routes disabled: configure an account and a token of at least 32 characters"
+            )
+        else:
+            from .line_reaction_agent_api import register_line_agent_routes
+
+            demo_login = os.environ.get("LINE_REACTION_AGENT_DEMO_LOGIN", "")
+            demo_server = os.environ.get("LINE_REACTION_AGENT_DEMO_SERVER", "")
+            demo_identity = ((int(demo_login), demo_server)
+                             if demo_login.isascii() and demo_login.isdecimal() and len(demo_login) <= 12
+                             and demo_server.lower().startswith("exness-mt5trial") else None)
+            register_line_agent_routes(
+                app, config.database, config.symbol, agent_account, agent_token,
+                allow_drafts=os.environ.get("LINE_REACTION_AGENT_ALLOW_DRAFTS", "").lower() == "true",
+                demo_identity=demo_identity,
+            )
     from .quick_order_api import register_quick_order_routes
     register_quick_order_routes(app, config, require_auth)
 
