@@ -151,7 +151,7 @@ export function LineReactionLayer({ chartRef, seriesRef, candles }: {
         }}
         className={"absolute z-[35] border-t text-left text-[9px] leading-[11px] " + (p.status === "draft" ? "border-dashed " : "border-solid ") + (p.direction === "long" ? "border-emerald-400 text-emerald-300" : "border-rose-400 text-rose-300")}
         style={{ top: y, left, width: right-left, cursor: selected && ["draft", "armed"].includes(p.status) ? (pricePreview ? "grabbing" : "grab") : "pointer", touchAction: "none" }}>
-        {p.direction === "long" ? "↑ LONG" : "↓ SHORT"} {displayPrice} · {p.status}
+        {displayPrice} · {p.status}
         {editable ? <>
           <button aria-label="Kéo đầu trái Line" className="absolute -left-1.5 -top-1.5 h-3 w-3 cursor-ew-resize rounded-full border border-white/80 bg-ink-900 shadow" onClick={event => event.stopPropagation()} onPointerDown={event => beginResize(event, p, "start")} />
           <button aria-label="Kéo đầu phải Line" className="absolute -right-1.5 -top-1.5 h-3 w-3 cursor-ew-resize rounded-full border border-white/80 bg-ink-900 shadow" onClick={event => event.stopPropagation()} onPointerDown={event => beginResize(event, p, "end")} />
