@@ -72,10 +72,18 @@ def snapshot_key(snapshot: dict) -> tuple[str, str, str] | None:
     return snapshot["account_label"], snapshot["symbol"], close_time
 
 
-def process_snapshot(conn: sqlite3.Connection, snapshot: dict, run_codex, apply_demo_lines=None) -> str:
+def is_scheduled_close(candle_close_utc: str, interval_minutes: int) -> bool:
+    return datetime.fromisoformat(candle_close_utc).minute % interval_minutes == 0
+
+
+def process_snapshot(
+    conn: sqlite3.Connection, snapshot: dict, run_codex, apply_demo_lines=None, *, interval_minutes: int = 15,
+) -> str:
     key = snapshot_key(snapshot)
     if key is None:
         return "waiting_for_candle"
+    if not is_scheduled_close(key[2], interval_minutes):
+        return "outside_schedule"
     skill, blocker = route_snapshot(snapshot)
     initial_status = "started" if skill else "waiting"
     if not skill and snapshot["freshness"]["closed_m15"]["status"] == "stale":
@@ -218,6 +226,8 @@ def main() -> None:
     parser.add_argument("--env", default=".env.api")
     parser.add_argument("--arm-demo", action="store_true")
     parser.add_argument("--codex", help="Absolute path to the Codex CLI")
+    parser.add_argument("--interval-minutes", type=int, choices=(15, 30), default=15,
+                        help="Analyze closed M15 candles at this UTC interval")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--watch", action="store_true", help="Poll DEV for newly closed M15 candles")
     mode.add_argument("--recent", action="store_true", help="Print the latest 20 journal entries")
@@ -249,13 +259,14 @@ def main() -> None:
                     response.raise_for_status()
                     snapshot = response.json()
                     key = snapshot_key(snapshot)
-                    prior = conn.execute(
-                        "SELECT status FROM agent_runs WHERE account=? AND symbol=? AND candle_close_utc=?", key,
-                    ).fetchone() if key else None
-                    if key and snapshot.get("analysis_ready") and (prior is None or prior["status"] == "waiting"):
-                        response = client.get(endpoint, params={"include_runner_data": "true"})
-                        response.raise_for_status()
-                        snapshot = response.json()
+                    if key and snapshot.get("analysis_ready") and is_scheduled_close(key[2], args.interval_minutes):
+                        prior = conn.execute(
+                            "SELECT status FROM agent_runs WHERE account=? AND symbol=? AND candle_close_utc=?", key,
+                        ).fetchone()
+                        if prior is None or prior["status"] == "waiting":
+                            response = client.get(endpoint, params={"include_runner_data": "true"})
+                            response.raise_for_status()
+                            snapshot = response.json()
                     apply = None
                     if args.arm_demo:
                         apply = lambda data, review: arm_demo_lines(
@@ -263,8 +274,8 @@ def main() -> None:
                         )
                     status = process_snapshot(conn, snapshot, lambda skill, data: run_codex(
                         codex, root, skill, data, demo=args.arm_demo,
-                    ), apply)
-                    if status != "already_seen" or not args.watch:
+                    ), apply, interval_minutes=args.interval_minutes)
+                    if status not in {"already_seen", "outside_schedule"} or not args.watch:
                         print(status, flush=True)
                 except (httpx.HTTPError, ValueError) as exc:
                     print(f"DEV snapshot unavailable ({type(exc).__name__})", file=sys.stderr, flush=True)

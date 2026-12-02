@@ -21,6 +21,18 @@ def snapshot(*, trades=None, filled=0, ready=True, candle_status="fresh"):
 
 
 class LineReactionRunnerTest(unittest.TestCase):
+    def test_half_hour_schedule_skips_intervening_candles_without_claiming_them(self):
+        decision = Decision(decision="NO_ACTION", trade_id=None, reason="Range", details="Wait")
+        run = Mock(return_value=("thread-a", decision.model_dump_json(), None))
+        with closing(journal_connection(Path(":memory:"))) as conn:
+            for minute in (0, 15, 30, 45):
+                data = snapshot()
+                data["closed_m15"]["close_time"] = f"2026-11-27T19:{minute:02d}:00+00:00"
+                expected = "outside_schedule" if minute in (15, 45) else "completed"
+                self.assertEqual(process_snapshot(conn, data, run, interval_minutes=30), expected)
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM agent_runs").fetchone()[0], 2)
+
     def test_wait_then_claim_and_remember_after_restart(self):
         decision = Decision(decision="NO_ACTION", trade_id=None, reason="Range", details="Wait for the next close")
         run = Mock(return_value=("thread-a", decision.model_dump_json(), None))

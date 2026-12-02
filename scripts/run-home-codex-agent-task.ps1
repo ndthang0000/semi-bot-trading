@@ -21,5 +21,5 @@ foreach ($Log in @($StdoutLog, $StderrLog)) {
 $env:PYTHONUNBUFFERED = "1"
 $env:PYTHONUTF8 = "1"
 $ErrorActionPreference = "Continue"
-& $PythonPath -m semi_bot_trading.line_reaction_runner --watch --arm-demo --api-url http://127.0.0.1:8000 --codex $Codex 1>> $StdoutLog 2>> $StderrLog
+& $PythonPath -m semi_bot_trading.line_reaction_runner --watch --arm-demo --interval-minutes 30 --api-url http://127.0.0.1:8000 --codex $Codex 1>> $StdoutLog 2>> $StderrLog
 exit $LASTEXITCODE
