@@ -356,6 +356,35 @@ class TestLineIntegration(unittest.TestCase):
     def tearDown(self):
         self.conn.close(); self.tmp.cleanup()
 
+    def test_retired_account_cannot_arm_or_block_an_active_group_member(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from semi_bot_trading.line_reaction_api import register_line_routes
+        from semi_bot_trading.line_reaction_worker import _claim_line_signal
+
+        app = FastAPI()
+        register_line_routes(app, self.config, lambda: "test")
+        body = {"account_labels": ["Test", "Second"], "direction": "short", "price": 3000}
+        now = datetime.now(timezone.utc)
+        with TestClient(app) as client:
+            draft = client.post("/api/line-reactions", json=body).json()
+            other = client.post("/api/line-reactions", json=body).json()
+            self.assertEqual(client.post(f"/api/line-reactions/{other['id']}/arm").status_code, 200)
+            self.conn.execute("UPDATE account_execution_controls SET worker_status='retired' WHERE account_label='Second'")
+            self.conn.commit()
+            self.assertEqual(client.post("/api/line-reactions", json=body).status_code, 409)
+            self.assertEqual(client.post(f"/api/line-reactions/{draft['id']}/arm").status_code, 409)
+
+        members = dict(self.conn.execute(
+            "SELECT account_label,id FROM line_reaction_plans WHERE client_group_id=?", (other["id"],),
+        ).fetchall())
+        self.assertFalse(_claim_line_signal(self.conn, members["Second"], {}, now))
+        self.assertTrue(_claim_line_signal(self.conn, members["Test"], {}, now))
+        statuses = dict(self.conn.execute(
+            "SELECT account_label,status FROM line_reaction_plans WHERE client_group_id=?", (other["id"],),
+        ).fetchall())
+        self.assertEqual(statuses, {"Test": "executing", "Second": "armed"})
+
     def test_api_draft_arm_cancel_and_validation(self):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient

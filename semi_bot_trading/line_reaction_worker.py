@@ -242,7 +242,8 @@ def _claim_line_signal(conn, line_id: str, signal: dict[str, Any], now: datetime
         target = conn.execute(
             """SELECT id,updated_at,COALESCE(client_group_id,id) AS group_id
             FROM line_reaction_plans
-            WHERE id=? AND status='armed' AND removed_at IS NULL""",
+            WHERE id=? AND status='armed' AND removed_at IS NULL
+              AND account_label NOT IN (SELECT account_label FROM account_execution_controls WHERE worker_status='retired')""",
             (line_id,),
         ).fetchone()
         if target is None or (expected_updated_at is not None and target["updated_at"] != expected_updated_at):
@@ -251,7 +252,8 @@ def _claim_line_signal(conn, line_id: str, signal: dict[str, Any], now: datetime
         group_id = target["group_id"]
         members = conn.execute(
             """SELECT id,status FROM line_reaction_plans
-            WHERE COALESCE(client_group_id,id)=? AND removed_at IS NULL""",
+            WHERE COALESCE(client_group_id,id)=? AND removed_at IS NULL
+              AND account_label NOT IN (SELECT account_label FROM account_execution_controls WHERE worker_status='retired')""",
             (group_id,),
         ).fetchall()
         if not members or any(member["status"] != "armed" for member in members):
@@ -259,7 +261,8 @@ def _claim_line_signal(conn, line_id: str, signal: dict[str, Any], now: datetime
             return False
         changed = conn.execute(
             """UPDATE line_reaction_plans SET status='executing',signal_json=?,updated_at=?
-            WHERE COALESCE(client_group_id,id)=? AND status='armed' AND removed_at IS NULL""",
+            WHERE COALESCE(client_group_id,id)=? AND status='armed' AND removed_at IS NULL
+              AND account_label NOT IN (SELECT account_label FROM account_execution_controls WHERE worker_status='retired')""",
             (json.dumps(signal), now.isoformat(), group_id),
         ).rowcount
         if changed != len(members):

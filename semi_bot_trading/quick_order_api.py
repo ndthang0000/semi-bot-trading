@@ -56,6 +56,9 @@ def _accounts(conn, labels: list[str]):
     missing = [label for label in unique if label not in by_label]
     if missing:
         raise HTTPException(422, "Account worker is not registered: " + ", ".join(missing))
+    retired = [label for label in unique if by_label[label]["worker_status"] == "retired"]
+    if retired:
+        raise HTTPException(409, "Retired account cannot receive orders: " + ", ".join(retired))
     return unique, by_label
 
 

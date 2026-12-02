@@ -77,7 +77,7 @@ from .chart import (
 )
 from .config import DEFAULT_CONFIG_PATH, load_config
 from .context import MarketContext, detect_bias_context, detect_regime_context
-from .db import connect, init_db
+from .db import account_is_retired, connect, init_db
 from .news_calendar import active_news_blackout, upcoming_news_events
 from .replay_chart import build_realtime_replay_payload
 from .runtime_env import load_runtime_env
@@ -1040,6 +1040,8 @@ def create_app(config_path: Path | str = DEFAULT_CONFIG_PATH, env_path: Path | s
             if row is None:
                 raise HTTPException(status_code=404, detail="Account worker has not registered yet")
             if request.enabled:
+                if row["worker_status"] == "retired":
+                    raise HTTPException(status_code=409, detail="This account is retired")
                 heartbeat = datetime.fromisoformat(row["heartbeat_at"]) if row["heartbeat_at"] else None
                 fresh = heartbeat is not None and now - heartbeat.astimezone(UTC) <= timedelta(seconds=90)
                 if not row["hard_enabled"]:
@@ -2503,6 +2505,9 @@ def create_app(config_path: Path | str = DEFAULT_CONFIG_PATH, env_path: Path | s
         now = utc_now_iso()
         with connect(config.database) as conn:
             init_db(conn)
+            retired = [label for label in account_labels if account_is_retired(conn, label)]
+            if retired:
+                raise HTTPException(status_code=409, detail="Retired account cannot receive plans: " + ", ".join(retired))
             row = conn.execute("SELECT * FROM manual_ai_plans WHERE id = ?", (plan_id,)).fetchone()
             if row is None:
                 raise HTTPException(status_code=404, detail=f"Manual AI plan not found: {plan_id}")

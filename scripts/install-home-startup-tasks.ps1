@@ -1,6 +1,7 @@
 param(
     [string]$PythonPath = "",
     [switch]$AllowLiveExecution,
+    [switch]$IncludeFTMO,
     [switch]$SkipStart
 )
 
@@ -30,10 +31,10 @@ $RequiredFiles = @(
     $WorkerRunnerPath,
     (Join-Path $Root ".env.api"),
     (Join-Path $Root ".env.exness"),
-    (Join-Path $Root ".env.ftmo"),
     (Join-Path $Root "var\trading.sqlite3"),
     (Join-Path $Root "frontend\dist\index.html")
 )
+if ($IncludeFTMO) { $RequiredFiles += (Join-Path $Root ".env.ftmo") }
 foreach ($Path in $RequiredFiles) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
         throw "Required file not found: $Path"
@@ -73,6 +74,14 @@ $Workers = @(
     [pscustomobject]@{ Name = "Exness"; TaskName = "SemiBotTrading-ExnessWorker"; EnvFile = (Join-Path $Root ".env.exness") },
     [pscustomobject]@{ Name = "FTMO"; TaskName = "SemiBotTrading-FTMOWorker"; EnvFile = (Join-Path $Root ".env.ftmo") }
 )
+if (-not $IncludeFTMO) {
+    $Workers = @($Workers | Where-Object Name -ne "FTMO")
+    $FtmoTask = Get-ScheduledTask -TaskName "SemiBotTrading-FTMOWorker" -ErrorAction SilentlyContinue
+    if ($FtmoTask) {
+        if ($FtmoTask.State -eq "Running") { Stop-ScheduledTask -TaskName $FtmoTask.TaskName }
+        Disable-ScheduledTask -TaskName $FtmoTask.TaskName | Out-Null
+    }
+}
 foreach ($Worker in $Workers) {
     $TerminalPath = Get-DotEnvValue -Path $Worker.EnvFile -Name "MT5_PATH"
     if (-not $TerminalPath -or -not (Test-Path -LiteralPath $TerminalPath -PathType Leaf)) {

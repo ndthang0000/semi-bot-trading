@@ -634,6 +634,13 @@ def connect(db_path: Path | str = DEFAULT_DB_PATH) -> sqlite3.Connection:
     return conn
 
 
+def account_is_retired(conn: sqlite3.Connection, label: str) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM account_execution_controls WHERE account_label=? AND worker_status='retired'",
+        (label,),
+    ).fetchone() is not None
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA_SQL)
     ensure_column(conn, "line_reaction_plans", "client_group_id", "TEXT")

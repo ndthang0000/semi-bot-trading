@@ -65,7 +65,9 @@ export async function fetchManualAiWorkers(): Promise<ManualAiWorker[]> {
   const response = await authFetch("/api/accounts");
   if (!response.ok) throw new Error(`Không thể tải danh sách worker (${response.status})`);
   const body = await response.json();
-  return Array.isArray(body?.accounts) ? body.accounts : [];
+  return Array.isArray(body?.accounts)
+    ? body.accounts.filter((worker: ManualAiWorker) => worker.execution?.worker_status !== "retired")
+    : [];
 }
 
 export async function cancelManualAiPlan(planId: string): Promise<ManualAiPlan> {

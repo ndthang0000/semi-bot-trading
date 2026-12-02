@@ -90,7 +90,7 @@ function Get-WorkerTaskStatus {
 }
 
 $RestartExnessWorker = $RestartWorker -or $RestartAllWorkers
-$RestartFTMOWorker = $RestartFTMO -or $RestartAllWorkers
+$RestartFTMOWorker = $RestartFTMO
 
 Write-Host ""
 Write-Host "===============================" -ForegroundColor Cyan
@@ -189,7 +189,7 @@ if ($RestartExnessWorker) {
 if ($RestartFTMOWorker) {
     Start-WorkerTask -TaskName $FTMOTaskName
 } else {
-    Write-Host "      FTMO worker skipped (use -RestartFTMO or -RestartAllWorkers to restart)." -ForegroundColor Gray
+    Write-Host "      FTMO worker skipped (use -RestartFTMO to restart explicitly)." -ForegroundColor Gray
 }
 
 # ── Done ──────────────────────────────────────────────────────────────────────

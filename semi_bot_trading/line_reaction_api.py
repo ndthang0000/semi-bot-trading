@@ -4,7 +4,7 @@ import json
 import uuid
 
 from fastapi import Depends, HTTPException
-from .db import connect
+from .db import account_is_retired, connect
 from .line_reaction import LineConfig, LineCreate, dt
 from .trading_sessions import session_catalog_api
 
@@ -53,12 +53,16 @@ def _group_api(rows):
 
 def _validate_accounts(conn, labels):
     placeholders = ",".join("?" * len(labels))
-    registered = {row[0] for row in conn.execute(
-        f"SELECT account_label FROM account_execution_controls WHERE account_label IN ({placeholders})", labels
-    ).fetchall()}
+    registered = dict(conn.execute(
+        f"SELECT account_label,worker_status FROM account_execution_controls WHERE account_label IN ({placeholders})",
+        labels,
+    ).fetchall())
     missing = [label for label in labels if label not in registered]
     if missing:
         raise HTTPException(422, "Account worker must register before creating a line: " + ", ".join(missing))
+    retired = [label for label in labels if registered[label] == "retired"]
+    if retired:
+        raise HTTPException(409, "Retired account cannot receive Lines: " + ", ".join(retired))
 
 
 def _expiry(body, now):
@@ -217,6 +221,8 @@ def register_line_routes(app, config, require_auth):
                 raise HTTPException(404, "Line not found")
             group_id = rows[0]["client_group_id"] or rows[0]["id"]
             if action == "arm":
+                if any(account_is_retired(conn, row["account_label"]) for row in rows):
+                    raise HTTPException(409, "A retired account cannot arm this Line")
                 if any(row["status"] != "draft" or dt(row["expires_at"]) <= now for row in rows):
                     raise HTTPException(409, "Only an unexpired Draft can be armed")
                 conn.execute("""UPDATE line_reaction_plans SET status='armed',armed_at=?,updated_at=?

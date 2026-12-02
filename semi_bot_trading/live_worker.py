@@ -19,7 +19,7 @@ from .candles import upsert_candles, upsert_live_candle
 from .chart import build_chart_payload
 from .config import AppConfig
 from .context import MarketContext, detect_and_store_bias, detect_and_store_macro_trend, detect_and_store_regime
-from .db import connect, init_db, default_price_zone_expiry, first_parseable_datetime
+from .db import account_is_retired, connect, init_db, default_price_zone_expiry, first_parseable_datetime
 from .line_reaction import SESSION_ENDED_BEFORE_EXECUTION
 from .mt5_client import MT5BrokerClient, MT5Credentials, MT5OrderRequest
 from .news_calendar import active_ftmo_news_window, active_news_blackout, news_calendar_is_fresh, should_notify_news
@@ -68,6 +68,13 @@ class ExecutionPricingPlan:
 
 
 def run_live_worker(config: AppConfig, env: RuntimeEnv, *, once: bool = False) -> None:
+    if env.account_retired:
+        raise RuntimeError(f"Worker account is retired: {env.account_label}")
+    with closing(connect(config.database)) as conn:
+        init_db(conn)
+        if account_is_retired(conn, env.account_label):
+            raise RuntimeError(f"Worker account is retired: {env.account_label}")
+        initial_closed_h1 = latest_closed_candle_time(conn, config.symbol, "H1")
     if env.mt5_login is None or not env.mt5_password or not env.mt5_server:
         raise RuntimeError("MT5_LOGIN, MT5_PASSWORD, and MT5_SERVER are required")
     credentials = MT5Credentials(
@@ -84,10 +91,6 @@ def run_live_worker(config: AppConfig, env: RuntimeEnv, *, once: bool = False) -
     # Retry the connection with backoff instead of crashing immediately.
     _connect_with_retry(client, once=once)
 
-    # Initialise DB schema once at startup, not on every poll iteration.
-    with closing(connect(config.database)) as conn:
-        init_db(conn)
-        initial_closed_h1 = latest_closed_candle_time(conn, config.symbol, "H1")
     broker_symbol = client.resolve_symbol(env.mt5_symbol, config.symbol)
     validate_live_account_startup(env, client, broker_symbol)
     state = LiveWorkerState(broker_symbol=broker_symbol, last_closed_h1=initial_closed_h1)
@@ -444,7 +447,7 @@ def refresh_account_execution_control(
             partial_take_profit_r = COALESCE(partial_take_profit_r, ?),
             partial_take_profit_fraction = COALESCE(partial_take_profit_fraction, ?),
             acknowledged_at = ?, last_error = NULL, updated_at = ?
-        WHERE account_label = ?
+        WHERE account_label = ? AND worker_status IS NOT 'retired'
         """,
         (
             int(env.execution_enabled and requested), int(env.execution_enabled), broker_symbol,
@@ -1178,6 +1181,8 @@ def run_live_iteration(config: AppConfig, env: RuntimeEnv, client: MT5BrokerClie
     now = datetime.now(UTC)
     broker_symbol: str = state.broker_symbol or ""
     with closing(connect(config.database)) as conn:
+        if account_is_retired(conn, env.account_label):
+            return
         # Queue Telegram alerts for tier-1/2 events arriving in ~10 minutes.
         _maybe_queue_news_alerts(conn, config, env, now)
         _expire_news_regimes(conn, config, now)

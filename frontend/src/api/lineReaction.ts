@@ -41,5 +41,5 @@ export async function fetchLineAccounts(): Promise<LineAccount[]> {
   if (!response.ok || !Array.isArray(data?.accounts)) throw new Error(`Không thể tải danh sách account (${response.status})`);
   return data.accounts
     .map((account: LineAccount & { account_label?: string }) => ({ ...account, label: account.label ?? account.account_label ?? "" }))
-    .filter((account: LineAccount) => Boolean(account.label));
+    .filter((account: LineAccount) => Boolean(account.label) && account.execution?.worker_status !== "retired");
 }

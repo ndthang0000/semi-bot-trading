@@ -1,7 +1,8 @@
 param(
     [string]$SourceBranch = "codex/dev-local",
     [switch]$SkipTests,
-    [switch]$SkipPush
+    [switch]$SkipPush,
+    [switch]$IncludeFTMO
 )
 
 $ErrorActionPreference = "Stop"
@@ -11,9 +12,7 @@ $RequiredTasks = @(
     "SemiBotTrading-API",
     "SemiBotTrading-ExnessWorker"
 )
-$OptionalTasks = @(
-    "SemiBotTrading-FTMOWorker"
-)
+$OptionalTasks = if ($IncludeFTMO) { @("SemiBotTrading-FTMOWorker") } else { @() }
 
 function Invoke-NativeChecked {
     param(
@@ -79,7 +78,8 @@ foreach ($TaskName in $RequiredTasks) {
 }
 $Tasks = @($RequiredTasks)
 foreach ($TaskName in $OptionalTasks) {
-    if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
+    $Task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    if ($Task -and $Task.State -ne "Disabled") {
         $Tasks += $TaskName
     } else {
         Write-Host "Optional LIVE task not installed; skipping: $TaskName" -ForegroundColor Yellow

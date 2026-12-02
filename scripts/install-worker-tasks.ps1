@@ -1,6 +1,7 @@
 param(
     [string]$PythonPath = "",
-    [switch]$SkipStart
+    [switch]$SkipStart,
+    [switch]$IncludeFTMO
 )
 
 $ErrorActionPreference = "Stop"
@@ -83,6 +84,14 @@ if (-not $IsAdministrator) {
 $CurrentSessionId = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
 if ($CurrentSessionId -eq 0) {
     throw "Run this script inside the Administrator desktop/RDP session, not from Windows Session 0."
+}
+if (-not $IncludeFTMO) {
+    $Workers = @($Workers | Where-Object Name -ne "FTMO")
+    Stop-ExistingWorkerTask -TaskName "SemiBotTrading-FTMOWorker"
+    if (Get-ScheduledTask -TaskName "SemiBotTrading-FTMOWorker" -ErrorAction SilentlyContinue) {
+        Disable-ScheduledTask -TaskName "SemiBotTrading-FTMOWorker" | Out-Null
+    }
+    Disable-LegacyWorkerService -ServiceName "BotWorkerFTMO"
 }
 
 if ([string]::IsNullOrWhiteSpace($PythonPath)) {

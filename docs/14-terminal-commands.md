@@ -801,15 +801,18 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\scripts\install-home-startup-tasks.ps1
 ```
 
-If either worker env has `EXECUTION_ENABLED=true`, the installer requires an
+If a selected worker env has `EXECUTION_ENABLED=true`, the installer requires an
 explicit acknowledgement because the workers can manage or place real orders:
 
 ```powershell
 .\scripts\install-home-startup-tasks.ps1 -AllowLiveExecution
 ```
 
-The tasks are named `SemiBotTrading-API`, `SemiBotTrading-ExnessWorker`, and
-`SemiBotTrading-FTMOWorker`. The API and frontend are available together at
+The installer starts `SemiBotTrading-API` and `SemiBotTrading-ExnessWorker` by
+default. The FTMO task is opt-in with `-IncludeFTMO`. A retired account preserves
+its history and declines execution. Set `ACCOUNT_RETIRED=true` in the retired
+worker environment and keep its account status as `retired` in execution controls.
+The API and frontend are available together at
 `http://127.0.0.1:8000`; workers start after twenty seconds so database startup
 work finishes first. Every task starts at interactive logon, ignores duplicate
 starts, and retries up to three times after an unexpected exit.
