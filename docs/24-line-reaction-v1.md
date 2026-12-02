@@ -313,5 +313,9 @@ fresh matching USD account snapshot, an enabled worker with no bot exposure,
 and the current closed M15 candle. A matching active Line or a stale candle can
 prevent arming. The journal records API results alongside the Codex decision.
 The model receives no API token or broker credentials. Trade-manager decisions
-continue to be proposals. The worker applies normal entry and risk gates to
-future reactions on armed Lines.
+continue to be proposals and use a machine-readable JSON review. The runner
+links successfully armed proposals from its journal to later snapshots by
+Line group ID. This restores the original zone, evidence and invalidation for
+AI-created Lines. Line adjustment recommendations are kept in the review.
+The worker applies normal entry and risk gates to future reactions on armed
+Lines, including qualifying wick touches.

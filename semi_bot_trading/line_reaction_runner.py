@@ -2,7 +2,7 @@
 
 from argparse import ArgumentParser
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 import json
 import os
@@ -32,6 +32,15 @@ class Decision(BaseModel):
     trade_id: str | None
     reason: str = Field(min_length=1)
     details: str = Field(min_length=1)
+
+
+class TradeReviewDetails(BaseModel):
+    skill_version: str = Field(min_length=1)
+    as_of_utc: str = Field(min_length=1)
+    ticket: str | None
+    evidence: dict[str, str] = Field(min_length=1)
+    alternative: str = Field(min_length=1)
+    next_review: str = Field(min_length=1)
 
 
 def journal_connection(path: Path) -> sqlite3.Connection:
@@ -76,6 +85,44 @@ def is_scheduled_close(candle_close_utc: str, interval_minutes: int) -> bool:
     return datetime.fromisoformat(candle_close_utc).minute % interval_minutes == 0
 
 
+def line_origins(conn: sqlite3.Connection, snapshot: dict, key: tuple[str, str, str]) -> dict:
+    lines = [*snapshot.get("lines", []), *(trade["line"] for trade in snapshot["management"] if trade.get("line"))]
+    ids = {line["client_group_id"] for line in lines if line.get("client_group_id")}
+    if not ids:
+        return {}
+    earliest = (datetime.fromisoformat(key[2]) - timedelta(days=7)).isoformat()
+    rows = conn.execute(
+        """SELECT candle_close_utc, decision_json FROM agent_runs
+           WHERE account=? AND symbol=? AND candle_close_utc>=? AND candle_close_utc<?
+             AND skill='line-reaction-operator' AND decision_json IS NOT NULL
+           ORDER BY candle_close_utc DESC""", (*key[:2], earliest, key[2]),
+    )
+    origins = {}
+    for close, raw in rows:
+        try:
+            decision = json.loads(raw)
+            applied_lines = decision.get("demo_line_results") or []
+            if not applied_lines:
+                continue
+            proposals = json.loads(decision["details"]).get("proposals", [])
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+        if not isinstance(proposals, list):
+            continue
+        candidates = {(p.get("direction"), p.get("price")): p for p in proposals if isinstance(p, dict)}
+        for applied in applied_lines:
+            group_id = applied.get("result")
+            proposal = candidates.get((applied.get("direction"), applied.get("price")))
+            if applied.get("ok") and group_id in ids and group_id not in origins and proposal:
+                origins[group_id] = {
+                    "proposed_at_candle_close_utc": close,
+                    **{field: proposal.get(field) for field in ("direction", "price", "zone", "evidence", "invalidation")},
+                }
+        if ids <= origins.keys():
+            break
+    return origins
+
+
 def process_snapshot(
     conn: sqlite3.Connection, snapshot: dict, run_codex, apply_demo_lines=None, *, interval_minutes: int = 15,
 ) -> str:
@@ -85,6 +132,8 @@ def process_snapshot(
     if not is_scheduled_close(key[2], interval_minutes):
         return "outside_schedule"
     skill, blocker = route_snapshot(snapshot)
+    if skill:
+        snapshot = {**snapshot, "line_origins": line_origins(conn, snapshot, key)}
     initial_status = "started" if skill else "waiting"
     if not skill and snapshot["freshness"]["closed_m15"]["status"] == "stale":
         initial_status = "skipped"
@@ -159,7 +208,12 @@ def run_codex(codex: str, root: Path, skill: str, snapshot_json: str, *, demo: b
         "Set trade_id to the internal ID for a trade-specific decision, or null when it is not applicable. "
         "For management reviews, include trade IDs and distinguish stored records from confirmed broker state."
     )
-    if demo:
+    if skill == "trade-manager":
+        instruction += (
+            " Encode details as a valid JSON object string with skill_version, as_of_utc, ticket, "
+            "evidence (an object of strings), alternative, and next_review. Do not use Markdown fences."
+        )
+    if demo and skill == "line-reaction-operator":
         instruction += (
             " For PROPOSE_LINES, details must be a valid JSON object encoded as a string with a proposals array. "
             "Each proposal must include direction, price, expires_in_minutes and valid LineConfig. "
@@ -187,6 +241,8 @@ def run_codex(codex: str, root: Path, skill: str, snapshot_json: str, *, demo: b
             return thread_id, None, "codex_failed_or_missing_thread"
         try:
             decision = Decision.model_validate_json(output.read_text(encoding="utf-8"))
+            if skill == "trade-manager":
+                TradeReviewDetails.model_validate_json(decision.details)
         except (ValueError, OSError):
             return thread_id, None, "invalid_codex_decision"
         return thread_id, decision.model_dump_json(), None
