@@ -303,9 +303,12 @@ connected MT5 login, server, demo mode and USD currency before execution and
 focuses its automatic entries on Line Reaction.
 
 Set `LINE_REACTION_AGENT_DEMO_LOGIN` and `LINE_REACTION_AGENT_DEMO_SERVER` in the
-backend environment alongside the agent account label and token. The scheduled
-runner uses `--arm-demo --interval-minutes 30 --api-url http://127.0.0.1:8000`.
-It only calls Codex for M15 candles closing at :00 or :30. The MT5 worker
+backend environment alongside the agent account label and token. The Windows
+task `SemiBotTrading-CodexDemoAgent` is disabled on LIVE. Its launcher
+`scripts/run-home-codex-agent-task.ps1` exits before starting Codex unless
+passed `-EnableDemoAgent` explicitly. When opted in, the runner uses
+`--arm-demo --interval-minutes 30 --api-url http://127.0.0.1:8000` and calls
+Codex for M15 candles closing at :00 or :30. The MT5 worker
 keeps evaluating every eligible M15 candle. For a structured
 `PROPOSE_LINES` decision, it validates each proposal and submits it to the
 scoped demo API. The API creates and arms the Line atomically. It requires a

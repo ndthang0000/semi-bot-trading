@@ -1,7 +1,13 @@
 param(
     [Parameter(Mandatory=$true)]
-    [string]$PythonPath
+    [string]$PythonPath,
+    [switch]$EnableDemoAgent
 )
+
+if (-not $EnableDemoAgent) {
+    Write-Output "LIVE Codex Demo agent is disabled by default."
+    exit 0
+}
 
 $ErrorActionPreference = "Stop"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
