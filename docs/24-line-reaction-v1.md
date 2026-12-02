@@ -233,8 +233,10 @@ codex -c "mcp_servers.line_reaction.command='$devRoot/.venv/Scripts/python.exe'"
 The default server exposes context, closed candles, scoped Line details and
 `get_trade_details` by internal trade ID or MT5 ticket. Trade details include the
 worker's persisted SL and partial history, linked Line, and queued management
-commands. These details come from stored records. The worker heartbeat supplies
-aggregate broker counts.
+commands. For the USD demo worker, the expanded snapshot includes recent closed
+or cancelled Lines and a matching ticket-level broker record when captured
+within the last 60 seconds. That broker record includes pending order expiry,
+volume, entry, SL and TP. A missing broker record calls for reconciliation.
 
 Add
 `'--allow-draft-writes'` to the end of the argument array on DEV to expose

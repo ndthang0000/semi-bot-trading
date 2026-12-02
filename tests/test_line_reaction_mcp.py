@@ -41,8 +41,10 @@ class LineReactionAgentApiTest(unittest.TestCase):
                 conn.execute("""INSERT INTO account_snapshots (account_label,login,server,balance,currency,snapshot_at)
                     VALUES ('Demo',42,'Exness-MT5Trial6',1000,'USD',?)""", (stamp,))
                 conn.execute("""INSERT INTO account_execution_controls
-                    (account_label,updated_at,heartbeat_at,effective_enabled,worker_status,open_bot_positions,pending_bot_orders)
-                    VALUES ('Demo',?,?,1,'online',0,0)""", (stamp, stamp))
+                    (account_label,updated_at,heartbeat_at,effective_enabled,worker_status,open_bot_positions,pending_bot_orders,
+                     broker_exposure_json)
+                    VALUES ('Demo',?,?,1,'online',0,0,?)""",
+                    (stamp, stamp, json.dumps({"as_of_utc": stamp, "orders": [], "positions": []})))
                 conn.execute("""INSERT INTO spread_snapshots (id,account_label,symbol,broker_symbol,bid,ask,spread,snapshot_at)
                     VALUES ('q','Demo','XAUUSD','XAUUSDm',100,101,1,?)""", (stamp,))
                 conn.commit()
@@ -61,6 +63,13 @@ class LineReactionAgentApiTest(unittest.TestCase):
                 self.assertIsNotNone(result.json()["armed_at"])
                 self.assertEqual(client.post(path, headers=HEADERS, json=data).json()["id"], result.json()["id"])
                 self.assertEqual(client.post(path, headers=HEADERS, json={**data, "request_id": "demo-test-02"}).status_code, 409)
+                with closing(connect(database)) as conn:
+                    conn.execute("UPDATE account_execution_controls SET broker_exposure_json=NULL")
+                    conn.commit()
+                missing_broker = client.post(path, headers=HEADERS,
+                                             json={**data, "price": 101, "request_id": "demo-test-03"})
+                self.assertEqual(missing_broker.status_code, 409)
+                self.assertIn("ticket-level verification", missing_broker.json()["detail"])
 
     def test_runner_context_expands_history_and_pins_indicators_to_m15_close(self):
         with TemporaryDirectory() as directory:
@@ -308,10 +317,18 @@ class LineReactionAgentApiTest(unittest.TestCase):
                 conn.execute("""INSERT INTO trade_orders
                                 (id,trade_idea_id,account_label,symbol,side,order_type,status,stop_loss,quantity,source,metadata_json)
                                 VALUES ('mine','idea','Demo','XAUUSD','long','market','filled',110,1,'live',
-                                '{"broker_position_id":12345,"line_id":"line","initial_stop_loss":100,
+                                '{"broker_position_id":12345,"candidate_metadata":{"line_id":"line"},"initial_stop_loss":100,
                                   "partial_take_profit":{"done":true,"remaining_volume_estimate":0.5}}'),
+                                ('pending','idea','Demo','XAUUSD','long','limit','pending_fill',100,1,'live',
+                                 '{"broker_order_id":"98765","candidate_metadata":{"line_id":"line"}}'),
                                 ('theirs','idea','Other','XAUUSD','long','market','filled',110,1,'live',
                                  '{"broker_position_id":"23456"}')""")
+                expires = (datetime.now(UTC) + timedelta(minutes=30)).isoformat()
+                exposure = {"as_of_utc": now, "positions": [{"ticket": "12345", "volume": 0.5}],
+                            "orders": [{"ticket": "98765", "volume": 1, "price_open": 110,
+                                        "sl": 100, "tp": 125, "expires_at": expires}]}
+                conn.execute("""INSERT INTO account_execution_controls
+                    (account_label,updated_at,broker_exposure_json) VALUES ('Demo',?,?)""", (now, json.dumps(exposure)))
                 conn.execute("""INSERT INTO account_execution_commands
                                 (id, account_label, command_type, status, requested_at, idempotency_key, payload_json)
                                 VALUES ('be','Demo','break_even_trade_position','pending',?,'be','{"trade_order_id":"mine"}')""",
@@ -330,6 +347,17 @@ class LineReactionAgentApiTest(unittest.TestCase):
                 self.assertTrue(trade["partial"]["done"])
                 self.assertEqual(trade["remaining_volume_estimate"], 0.5)
                 self.assertEqual(trade["commands"][0]["status"], "pending")
+                self.assertEqual(trade["broker_record"]["volume"], 0.5)
+                pending = client.get(f"{base}/98765", headers=HEADERS).json()
+                self.assertEqual(pending["line"]["id"], "line")
+                self.assertEqual(pending["broker_record"]["status"], "pending")
+                self.assertEqual(pending["broker_record"]["expires_at"], expires)
+                with closing(connect(database)) as conn:
+                    exposure["as_of_utc"] = (datetime.now(UTC) - timedelta(minutes=2)).isoformat()
+                    conn.execute("UPDATE account_execution_controls SET broker_exposure_json=? WHERE account_label='Demo'",
+                                 (json.dumps(exposure),))
+                    conn.commit()
+                self.assertIsNone(client.get(f"{base}/98765", headers=HEADERS).json()["broker_record"])
 
     def test_retry_of_legacy_draft_keeps_old_default_config(self):
         with TemporaryDirectory() as directory:

@@ -84,6 +84,15 @@ def active_lines(conn, symbol: str, account: str, as_of: str) -> list[dict]:
     return lines
 
 
+def fresh_broker_exposure(control, now: datetime) -> dict | None:
+    if not control or "broker_exposure_json" not in control.keys():
+        return None
+    exposure = json.loads(control["broker_exposure_json"] or "null")
+    if exposure and snapshot_freshness(exposure.get("as_of_utc"), now, 60).status == "fresh":
+        return exposure
+    return None
+
+
 def trade_records(conn, symbol: str, account: str, trade_id: str | None = None) -> list[dict]:
     scope = "AND o.status IN ('pending_fill','filled')"
     params = (symbol, account)
@@ -98,6 +107,12 @@ def trade_records(conn, symbol: str, account: str, trade_id: str | None = None) 
     ).fetchall()
     if not rows:
         return []
+    control = conn.execute(
+        "SELECT * FROM account_execution_controls WHERE account_label=?", (account,),
+    ).fetchone()
+    exposure = fresh_broker_exposure(control, datetime.now(UTC))
+    positions = {str(item["ticket"]): item for item in exposure["positions"]} if exposure else {}
+    orders = {str(item["ticket"]): item for item in exposure["orders"]} if exposure else {}
     trade_ids = tuple(row["id"] for row in rows)
     placeholders = ",".join("?" for _ in trade_ids)
     commands = conn.execute(
@@ -118,20 +133,33 @@ def trade_records(conn, symbol: str, account: str, trade_id: str | None = None) 
         metadata = json.loads(row["metadata_json"])
         partial = metadata.get("partial_take_profit") or {}
         management = metadata.get("trade_management") or {}
+        line_id = metadata.get("line_id") or (metadata.get("candidate_metadata") or {}).get("line_id")
         line = conn.execute(
             """SELECT id,client_group_id,price,status,expires_at,config_json FROM line_reaction_plans
                WHERE id=? AND symbol=? AND account_label=? LIMIT 1""",
-            (metadata["line_id"], symbol, account),
-        ).fetchone() if row["playbook"] == "line_reaction_v1" and metadata.get("line_id") else None
+            (line_id, symbol, account),
+        ).fetchone() if row["playbook"] == "line_reaction_v1" and line_id else None
         linked_line = dict(line) if line else None
         if linked_line:
             linked_line["config"] = json.loads(linked_line.pop("config_json"))
         trade = {key: row[key] for key in (
             "id", "symbol", "account_label", "playbook", "side", "status", "entry_price", "stop_loss",
-            "quantity", "opened_at", "closed_at", "close_price", "pnl", "pnl_r", "updated_at",
+            "quantity", "created_at", "opened_at", "closed_at", "close_price", "pnl", "pnl_r", "updated_at",
         )}
+        if row["status"] == "pending_fill":
+            broker_match = orders.get(str(metadata.get("broker_order_id")))
+        elif row["status"] == "filled":
+            broker_match = positions.get(str(metadata.get("broker_position_id") or metadata.get("broker_order_id")))
+        else:
+            broker_match = None
+        broker_record = None
+        if broker_match:
+            broker_record = {**broker_match, "as_of_utc": exposure["as_of_utc"],
+                             "status": "pending" if row["status"] == "pending_fill" else "open"}
         trade.update(
             state_source="persisted_worker_record", ticket=metadata.get("broker_position_id") or metadata.get("broker_order_id"),
+            placed_at=metadata.get("placed_at"), broker_record=broker_record,
+            broker_snapshot_at=exposure["as_of_utc"] if exposure else None,
             initial_stop_loss=metadata.get("initial_stop_loss"), initial_quantity=metadata.get("initial_quantity"),
             remaining_volume_estimate=partial.get("remaining_volume_estimate"), take_profit=json.loads(row["take_profit_json"]),
             stop_management_state=metadata.get("stop_management_state"), partial=partial, line=linked_line,
@@ -176,6 +204,15 @@ def register_line_agent_routes(app, database: Path, symbol: str, account: str, t
             ).fetchone()
             lines = active_lines(conn, symbol, account, as_of)
             management = trade_records(conn, symbol, account) if include_runner_data else None
+            recent_history = None
+            if include_runner_data:
+                recent_history = [dict(row) for row in conn.execute(
+                    """SELECT id, direction, price, status, updated_at, expires_at
+                       FROM line_reaction_plans WHERE symbol=? AND account_label=?
+                         AND status IN ('cancelled','expired') AND updated_at>=?
+                       ORDER BY updated_at DESC, id LIMIT 24""",
+                    (symbol, account, (now - timedelta(hours=24)).isoformat()),
+                )]
             history = ema = structure = profiles = None
             if include_runner_data and candle:
                 cutoff = candle["close_time"]
@@ -213,6 +250,7 @@ def register_line_agent_routes(app, database: Path, symbol: str, account: str, t
             freshness=freshness,
             analysis_ready=not blockers, analysis_blockers=blockers, management=management, candles=history,
             ema=ema, swing_zigzag=structure, volume_profile=profiles,
+            recent_line_history=recent_history,
             lines=lines[:20],
             lines_truncated=len(lines) > 20,
         )
@@ -288,8 +326,7 @@ def register_line_agent_routes(app, database: Path, symbol: str, account: str, t
                 "SELECT login,server,currency,snapshot_at FROM account_snapshots WHERE account_label=?", (account,),
             ).fetchone()
             worker = conn.execute(
-                """SELECT effective_enabled,worker_status,heartbeat_at,open_bot_positions,pending_bot_orders
-                   FROM account_execution_controls WHERE account_label=?""", (account,),
+                "SELECT * FROM account_execution_controls WHERE account_label=?", (account,),
             ).fetchone()
             quote = conn.execute(
                 "SELECT MAX(snapshot_at) FROM spread_snapshots WHERE symbol=? AND account_label=?", (symbol, account),
@@ -303,6 +340,9 @@ def register_line_agent_routes(app, database: Path, symbol: str, account: str, t
                     or snapshot_freshness(worker["heartbeat_at"], now, 60).status != "fresh"
                     or snapshot_freshness(quote, now, 60).status != "fresh"):
                 raise HTTPException(409, "A fresh, enabled demo worker with no bot exposure is required")
+            exposure = fresh_broker_exposure(worker, now)
+            if not exposure or exposure["orders"] or exposure["positions"]:
+                raise HTTPException(409, "Fresh ticket-level verification of empty demo exposure is required")
             if (not last or last[0]["close_time"] != draft.candle_close_utc
                     or snapshot_freshness(last[0]["close_time"], now, 900).status != "fresh"):
                 raise HTTPException(409, "The proposal candle is no longer the current closed M15")

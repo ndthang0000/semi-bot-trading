@@ -40,6 +40,7 @@ class LineReactionContext(BaseModel):
     ema: dict[str, dict] | None = None
     swing_zigzag: dict[str, dict] | None = None
     volume_profile: dict[str, dict] | None = None
+    recent_line_history: list[dict] | None = None
 
 
 class ClosedCandleResponse(BaseModel):

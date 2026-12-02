@@ -674,6 +674,7 @@ def init_db(conn: sqlite3.Connection) -> None:
     ensure_column(conn, "account_execution_controls", "partial_take_profit_enabled", "INTEGER")
     ensure_column(conn, "account_execution_controls", "partial_take_profit_r", "REAL")
     ensure_column(conn, "account_execution_controls", "partial_take_profit_fraction", "REAL")
+    ensure_column(conn, "account_execution_controls", "broker_exposure_json", "TEXT")
     # One-time policy migration for account rows created before fraction was
     # persisted: enable 40% at 1R consistently across every worker account.
     conn.execute(

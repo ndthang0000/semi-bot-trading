@@ -462,6 +462,28 @@ def refresh_account_execution_control(
     conn.commit()
 
 
+def publish_agent_broker_exposure(conn: Connection, env: RuntimeEnv, client: MT5BrokerClient, broker_symbol: str) -> None:
+    try:
+        client.verify_demo_account()
+        positions = client.get_open_positions(broker_symbol, strict=True)
+        orders = client.get_pending_orders(broker_symbol, strict=True)
+        client.verify_demo_account()
+    except RuntimeError:
+        logger.warning("Cannot verify demo ticket snapshot", exc_info=True)
+        conn.execute("UPDATE account_execution_controls SET broker_exposure_json=NULL WHERE account_label=?",
+                     (env.account_label,))
+    else:
+        positions = [item for item in positions if item["magic"] == env.mt5_magic]
+        orders = [item for item in orders if item["magic"] == env.mt5_magic]
+        observed = {"as_of_utc": utc_now_iso(), "positions": positions, "orders": orders}
+        conn.execute(
+            """UPDATE account_execution_controls SET broker_exposure_json=?,
+               open_bot_positions=?,pending_bot_orders=? WHERE account_label=?""",
+            (json.dumps(observed), len(positions), len(orders), env.account_label),
+        )
+    conn.commit()
+
+
 def account_execution_is_enabled(conn: Connection, env: RuntimeEnv) -> bool:
     if not env.execution_enabled:
         return False
@@ -1263,6 +1285,8 @@ def run_live_iteration(config: AppConfig, env: RuntimeEnv, client: MT5BrokerClie
             queue_setup_alerts(conn, config, env, payload["layers"].get("setup_candidates", []))
             maybe_execute_candidates(conn, config, env, client, payload["layers"].get("setup_candidates", []), broker_symbol)
     with closing(connect(config.database)) as conn:
+        if env.mt5_require_usd_demo and broker_symbol:
+            publish_agent_broker_exposure(conn, env, client, broker_symbol)
         send_pending_telegram_alerts(
             conn,
             token=env.telegram_token,

@@ -517,9 +517,11 @@ class MT5BrokerClient:
             results.append(data)
         return results
 
-    def get_open_positions(self, broker_symbol: str) -> list[dict[str, Any]]:
+    def get_open_positions(self, broker_symbol: str, *, strict: bool = False) -> list[dict[str, Any]]:
         """Return open positions for a symbol with the fields needed by the risk manager."""
         positions = self.mt5.positions_get(symbol=broker_symbol)
+        if positions is None and strict:
+            raise RuntimeError(f"MT5 positions_get failed: {self.mt5.last_error()}")
         if not positions:
             return []
         result: list[dict[str, Any]] = []
@@ -555,10 +557,12 @@ class MT5BrokerClient:
             )
         return result
 
-    def get_pending_orders(self, broker_symbol: str) -> list[dict[str, Any]]:
+    def get_pending_orders(self, broker_symbol: str, *, strict: bool = False) -> list[dict[str, Any]]:
         """Return active pending orders with ownership metadata."""
         self.ensure_symbol(broker_symbol)
         orders = self.mt5.orders_get(symbol=broker_symbol)
+        if orders is None and strict:
+            raise RuntimeError(f"MT5 orders_get failed: {self.mt5.last_error()}")
         if not orders:
             return []
         return [
@@ -568,6 +572,11 @@ class MT5BrokerClient:
                 "volume": float(getattr(order, "volume_current", 0.0) or getattr(order, "volume_initial", 0.0) or 0.0),
                 "price_open": float(getattr(order, "price_open", 0.0) or 0.0),
                 "type": int(getattr(order, "type", -1)),
+                "sl": float(getattr(order, "sl", 0.0) or 0.0),
+                "tp": float(getattr(order, "tp", 0.0) or 0.0),
+                "expires_at": mt5_server_timestamp_to_utc(
+                    order.time_expiration, self.credentials.server_utc_offset_hours,
+                ).isoformat() if getattr(order, "time_expiration", 0) else None,
             }
             for order in orders
         ]

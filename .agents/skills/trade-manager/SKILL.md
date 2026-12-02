@@ -7,12 +7,13 @@ metadata:
 
 # Trade manager
 
-Version `0.1`. Manage existing exposure before looking for new entries. Use judgment to balance downside protection against giving the original thesis room to play out. Compare alternatives rather than applying a fixed BE or partial rule to every profitable trade. A choice to hold is a decision with evidence and a next review condition.
+Version `0.2`. Manage existing exposure before looking for new entries. Use judgment to balance downside protection against giving the original thesis room to play out. Compare alternatives rather than applying a fixed BE or partial rule to every profitable trade. A choice to hold is a decision with evidence and a next review condition.
 
 ## Establish actual state
 
 - Read the supplied snapshot first. Use available read tools only for missing evidence. Get account, symbol, position/ticket or pending order ID, associated Line, status, freshness, initial and remaining size, entry, original SL, current SL/TP, and outstanding or confirmed management actions. Use applicable policy limits, closed M15/H1 evidence and observed spread when a decision depends on them.
 - Reconcile the broker-backed position with the trade and Line records before recommending a mutation. Flag missing or invalid protection, ticket/status mismatch, unexpected size or levels, stale snapshots and ambiguous commands. A stored position count alone is not evidence for BE or partial. If the original SL is missing or invalid, do not estimate an R multiple from the current stop.
+- A matching `broker_record` is the worker's fresh MT5 reading of the matching ticket. Use its status, volume, entry, SL and TP to reconcile the stored trade. For a pending order, read its broker `expires_at` separately from the linked Line expiry. A null broker expiry is compatible with a GTC order. If the ticket does not match or the broker record is missing, wait for reconciliation and do not infer a fill or cancellation from candles or heartbeat counts.
 - If a command is queued, partial was recently submitted, or broker acceptance is unknown, return `WAIT_CONFIRMATION`. If partial succeeded but BE failed, review only the remaining protection problem. Treat confirmed automatic and manual partial actions alike when checking for repetition.
 - For pending orders, assess whether the original setup is still valid. Report expiration or signaled invalidation separately from open-position actions. When no exposure exists, return `NO_EXPOSURE` so the runner can choose the Line discovery skill.
 
