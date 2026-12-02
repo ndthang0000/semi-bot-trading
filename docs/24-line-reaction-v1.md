@@ -316,6 +316,13 @@ The model receives no API token or broker credentials. Trade-manager decisions
 continue to be proposals and use a machine-readable JSON review. The runner
 links successfully armed proposals from its journal to later snapshots by
 Line group ID. This restores the original zone, evidence and invalidation for
-AI-created Lines. Line adjustment recommendations are kept in the review.
+AI-created Lines. The Line operator returns structured `existing_lines`,
+`proposals` and `zone_review` fields. The journal derives
+`has_line_adjustments` from `move`, `extend` and `cancel` recommendations.
+`NO_ACTION` means there are no new Lines, and may contain those recommendations.
+Historical entries with JSON in `details` still supply Line origins. The
+runner checks that the review matches the selected candle and covers every
+Draft and Armed Line in the snapshot. It rejects new proposals when the Line
+list is truncated. Existing Line adjustments are advisory.
 The worker applies normal entry and risk gates to future reactions on armed
 Lines, including qualifying wick touches.

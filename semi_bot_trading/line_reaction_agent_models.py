@@ -78,3 +78,81 @@ class LineDraftRequest(BaseModel):
 
 class DemoLineArmRequest(LineDraftRequest):
     candle_close_utc: str
+
+
+
+class LineReview(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    id: str
+    direction: Literal["long", "short"]
+    price: float
+    status: str
+    action: Literal["keep", "extend", "move", "cancel", "wait_confirmation"]
+    evidence: str
+    proposed_price: float | None
+    proposed_expires_at_utc: str | None
+
+
+class SessionRecovery(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    asian: float
+    london: float
+    london_ny: float
+    new_york: float
+
+
+class LineProposalConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    recovery_mode: Literal["session_price", "price", "average_body"]
+    recovery_price: float | None
+    recovery_price_by_session: SessionRecovery | None
+    recovery_ratio: float | None
+    body_period: int | None
+    stop_buffer_atr: float
+    max_stop_h1_atr: float
+    min_stop_price: float
+    limit_offset: float
+    limit_ttl_minutes: int
+    risk_reward: float
+    target_mode: Literal["fixed_rr", "wave_safe", "wave_base"]
+    trade_sessions: list[Literal["asian", "london", "london_ny", "new_york", "off_hours"]]
+
+
+class LineProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    direction: Literal["long", "short"]
+    price: float
+    zone: str
+    evidence: str
+    invalidation: str
+    expires_in_minutes: int
+    config: LineProposalConfig
+
+
+class ZoneReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    disposition: Literal["propose", "watch", "keep_existing", "reject"]
+    zone: str
+    evidence: str
+    follow_up: str
+
+
+class LineOperatorDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    skill_version: str
+    candle_close_utc: str
+    decision: Literal["SKIP", "NO_ACTION", "PROPOSE_LINES"]
+    reason: str
+    existing_lines: list[LineReview]
+    proposals: list[LineProposal]
+    zone_review: list[ZoneReview]
+
+    @property
+    def has_line_adjustments(self) -> bool:
+        return any(line.action in {"move", "extend", "cancel"} for line in self.existing_lines)
