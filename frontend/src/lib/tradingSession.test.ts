@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatUtcClock, tradingSessionAt } from "./tradingSession";
+import { formatSessionRemaining, tradingSessionAt } from "./tradingSession";
 
 describe("tradingSessionAt", () => {
   it.each([
@@ -14,7 +14,14 @@ describe("tradingSessionAt", () => {
     expect(tradingSessionAt(new Date(iso)).key).toBe(expected);
   });
 
-  it("formats the UTC clock without using the browser timezone", () => {
-    expect(formatUtcClock(new Date("2026-09-12T07:05:00+00:00"))).toBe("07:05");
+  it.each([
+    ["2026-11-30T19:37:00Z", "1h 23m"],
+    ["2026-12-01T03:59:59+07:00", "1m"],
+    ["2026-11-30T21:00:00Z", "3h 00m"],
+    ["2026-11-30T23:59:00Z", "1m"],
+    ["2026-12-01T00:00:00Z", "7h 00m"],
+  ])("formats the remaining session time at %s as %s", (iso, expected) => {
+    const now = new Date(iso);
+    expect(formatSessionRemaining(now, tradingSessionAt(now))).toBe(expected);
   });
 });

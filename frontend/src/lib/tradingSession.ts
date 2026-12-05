@@ -3,12 +3,13 @@ export type TradingSession = {
   label: string;
   startUtc: string;
   endUtc: string;
+  endMinute: number;
   badgeClass: string;
   textClass: string;
   dotClass: string;
 };
 
-const SESSIONS: Array<TradingSession & { startMinute: number; endMinute: number }> = [
+const SESSIONS: Array<TradingSession & { startMinute: number }> = [
   { key: "asian", label: "Asian", startUtc: "00:00", endUtc: "07:00", startMinute: 0, endMinute: 420,
     badgeClass: "border-indigo-400/30 bg-indigo-400/10 text-indigo-200", textClass: "text-indigo-300", dotClass: "bg-indigo-300" },
   { key: "london", label: "London", startUtc: "07:00", endUtc: "12:00", startMinute: 420, endMinute: 720,
@@ -24,10 +25,13 @@ const SESSIONS: Array<TradingSession & { startMinute: number; endMinute: number 
 export function tradingSessionAt(now: Date): TradingSession {
   const minute = now.getUTCHours() * 60 + now.getUTCMinutes();
   const session = SESSIONS.find(item => minute >= item.startMinute && minute < item.endMinute) ?? SESSIONS[4];
-  const { startMinute: _startMinute, endMinute: _endMinute, ...result } = session;
+  const { startMinute: _startMinute, ...result } = session;
   return result;
 }
 
-export function formatUtcClock(now: Date): string {
-  return `${String(now.getUTCHours()).padStart(2, "0")}:${String(now.getUTCMinutes()).padStart(2, "0")}`;
+export function formatSessionRemaining(now: Date, session: TradingSession): string {
+  const remaining = session.endMinute - (now.getUTCHours() * 60 + now.getUTCMinutes());
+  const hours = Math.floor(remaining / 60);
+  const minutes = remaining % 60;
+  return hours > 0 ? `${hours}h ${String(minutes).padStart(2, "0")}m` : `${minutes}m`;
 }

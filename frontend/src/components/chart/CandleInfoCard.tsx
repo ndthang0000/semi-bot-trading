@@ -1,6 +1,7 @@
 import { Sparkles, X } from "lucide-react";
 import { useState } from "react";
 import type { H1ImpulseTargetMode, H1ImpulseTargetOption } from "../../api/h1Impulse";
+import { tradingSessionAt } from "../../lib/tradingSession";
 import type { ChartCandle } from "../../types";
 import { candleMetrics, formatCandleTime } from "./candleInfo";
 
@@ -36,6 +37,8 @@ export function CandleInfoCard({
   const [riskReward, setRiskReward] = useState(2.5);
   const [targetMode, setTargetMode] = useState<H1ImpulseTargetMode>("wave_safe");
   const metrics = candleMetrics(candle, atr);
+  const openedAt = new Date(candle.time);
+  const session = Number.isNaN(openedAt.getTime()) ? null : tradingSessionAt(openedAt);
   const targetOptionByMode = new Map(targetOptions.map((option) => [option.mode, option]));
   const directionClass =
     metrics.direction === "bullish"
@@ -59,7 +62,14 @@ export function CandleInfoCard({
               {metrics.direction}
             </span>
           </div>
-          <div className="mt-0.5 truncate font-mono text-[10px] text-slate-400">{formatCandleTime(candle.time, timezone)}</div>
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="font-mono text-[10px] text-slate-400">{formatCandleTime(candle.time, timezone)}</span>
+            {session ? (
+              <span className={`whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-medium ${session.badgeClass}`}>
+                {session.label}
+              </span>
+            ) : null}
+          </div>
         </div>
         <button
           aria-label="Đóng thông tin nến"

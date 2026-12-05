@@ -4,7 +4,7 @@ import { clearStoredRefreshToken, getStoredRefreshToken, logout } from "../api/a
 import type { NewsResponse } from "../api/chart";
 import { allowedAddEntityKinds, type AddEntityMenuKind } from "../lib/playbookEntities";
 import { accountBadgeClass } from "../lib/accountPresentation";
-import { formatUtcClock, tradingSessionAt } from "../lib/tradingSession";
+import { formatSessionRemaining, tradingSessionAt } from "../lib/tradingSession";
 import { useAuthStore } from "../store/authStore";
 import { enabledPlaybookKeys, playbookLayerRequirements, useChartStore } from "../store/chartStore";
 import { useQuickOrderStore } from "../store/quickOrderStore";
@@ -65,13 +65,19 @@ export function TopBar({ accountLabels = [], currentPrice, isFetching, mode, onO
   }, [canCreateManualAi]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setClockNow(new Date()), 30_000);
-    return () => window.clearInterval(timer);
+    let timer: number;
+    function tick() {
+      const now = new Date();
+      setClockNow(now);
+      timer = window.setTimeout(tick, 60_000 - now.getTime() % 60_000);
+    }
+    tick();
+    return () => window.clearTimeout(timer);
   }, []);
 
   const priceTone = (priceChangePercent ?? 0) >= 0 ? "text-emerald-300" : "text-rose-300";
   const currentSession = tradingSessionAt(clockNow);
-  const utcClock = formatUtcClock(clockNow);
+  const sessionRemaining = formatSessionRemaining(clockNow, currentSession);
 
   return (
     <>
@@ -92,7 +98,7 @@ export function TopBar({ accountLabels = [], currentPrice, isFetching, mode, onO
           <span>{mode === "replay" ? "Replay" : startIndex === null ? "Realtime · Latest" : `History · ${startIndex}`}</span>
           <span aria-hidden="true">·</span>
           <span className={currentSession.textClass}>{currentSession.label}</span>
-          <span>{utcClock} UTC</span>
+          <span className="whitespace-nowrap tabular-nums">{sessionRemaining} remaining</span>
         </div>
       </div>
       <div className="flex items-center gap-1.5">
@@ -131,7 +137,7 @@ export function TopBar({ accountLabels = [], currentPrice, isFetching, mode, onO
         >
           <span className={`h-1.5 w-1.5 rounded-full ${currentSession.dotClass}`} aria-hidden="true" />
           <span>{currentSession.label}</span>
-          <span className="opacity-60">{utcClock} UTC</span>
+          <span className="tabular-nums opacity-80">{sessionRemaining} remaining</span>
         </span>
       </div>
 
