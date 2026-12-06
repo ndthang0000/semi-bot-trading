@@ -9,7 +9,7 @@ type ContextType = "bias" | "regime";
 
 type ContextStripProps = {
   payload: ChartPayload | undefined;
-  onContextUpdated: () => void;
+  onContextUpdated?: () => void;
 };
 
 const BIAS_VALUES = ["bullish", "bearish", "neutral"];
@@ -73,12 +73,12 @@ export function ContextStrip({ payload, onContextUpdated }: ContextStripProps) {
     </button>
 
     <section className="hidden grid-cols-[210px_220px_170px_150px_150px_280px_minmax(220px,1fr)] gap-3 overflow-x-auto border-b border-ink-700 bg-ink-950 px-4 py-3 lg:grid">
-      <BiasCard bias={bias} context={biasContext} priceChange={priceChange} onEdit={() => setEditing("bias")} />
+      <BiasCard bias={bias} context={biasContext} priceChange={priceChange} onEdit={onContextUpdated ? () => setEditing("bias") : undefined} />
       <ContextCard
         label="H1 Regime"
         value={overlays.length ? `${regime} + ${overlays.join(" + ")}` : regime}
         context={regimeContext}
-        onEdit={() => setEditing("regime")}
+        onEdit={onContextUpdated ? () => setEditing("regime") : undefined}
       />
       <MacroTrendCard context={macroContext} />
       <AtrCard atr={payload?.layers.atr} />
@@ -93,7 +93,7 @@ export function ContextStrip({ payload, onContextUpdated }: ContextStripProps) {
           onCancel={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
-            onContextUpdated();
+            onContextUpdated?.();
           }}
         />
       ) : null}
@@ -110,12 +110,12 @@ export function ContextStrip({ payload, onContextUpdated }: ContextStripProps) {
       title="Market context"
     >
       <div className="grid gap-3 p-4">
-        <BiasCard bias={bias} context={biasContext} priceChange={priceChange} onEdit={() => setEditing("bias")} />
+        <BiasCard bias={bias} context={biasContext} priceChange={priceChange} onEdit={onContextUpdated ? () => setEditing("bias") : undefined} />
         <ContextCard
           label="H1 Regime"
           value={overlays.length ? `${regime} + ${overlays.join(" + ")}` : regime}
           context={regimeContext}
-          onEdit={() => setEditing("regime")}
+          onEdit={onContextUpdated ? () => setEditing("regime") : undefined}
         />
         <div className="grid grid-cols-2 gap-3">
           <MacroTrendCard context={macroContext} />
@@ -131,7 +131,7 @@ export function ContextStrip({ payload, onContextUpdated }: ContextStripProps) {
             onCancel={() => setEditing(null)}
             onSaved={() => {
               setEditing(null);
-              onContextUpdated();
+              onContextUpdated?.();
             }}
           />
         ) : null}
@@ -267,7 +267,7 @@ function BiasCard({
   bias: string;
   context: MarketContext | undefined;
   priceChange: { currentPrice: number; changePercent: number } | null;
-  onEdit: () => void;
+  onEdit?: () => void;
 }) {
   const tone = bias === "bearish" ? "bearish" : bias === "bullish" ? "bullish" : "neutral";
   const toneClass = tone === "bullish" ? "text-emerald-300" : tone === "bearish" ? "text-rose-300" : "text-slate-100";
@@ -292,9 +292,9 @@ function BiasCard({
               {priceChange ? `${changePrefix}${priceChange.changePercent.toFixed(2)}%` : "--"}
             </div>
           </div>
-          <IconButton title="Edit H1 Bias" onClick={onEdit}>
+          {onEdit ? <IconButton title="Edit H1 Bias" onClick={onEdit}>
             <Pencil size={13} />
-          </IconButton>
+          </IconButton> : null}
         </div>
       </div>
     </div>

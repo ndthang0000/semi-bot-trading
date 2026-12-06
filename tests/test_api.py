@@ -695,6 +695,45 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(payload["total_count"], 2)
         self.assertEqual(payload["times"], ["2026-01-01T00:15:00+00:00"])
 
+    def test_replay_date_and_older_pages_preserve_the_requested_cutoff(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            db_path = root / "test.sqlite3"
+            config_path = root / "trading.toml"
+            write_test_config(config_path, db_path)
+            seed_candles(db_path)
+            client = authenticated_test_client(root, config_path)
+            self.addCleanup(client._semi_bot_env_patch.stop)
+            replay = client.get("/api/replay/timeline", params={
+                "timeframe": "M15", "at": "2026-01-01T07:05:00+07:00", "limit": 1,
+            })
+            self.assertEqual(replay.status_code, 200, replay.text)
+            cursor, = replay.json()["times"]
+            self.assertEqual(cursor, "2026-01-01T00:15:00+00:00")
+            older = client.get("/api/replay/timeline", params={
+                "timeframe": "M15", "before": cursor, "limit": 1,
+            })
+            self.assertEqual(older.status_code, 200, older.text)
+            first, = older.json()["times"]
+            self.assertEqual(first, "2026-01-01T00:00:00+00:00")
+            chart = client.get("/api/chart", params={"timeframe": "M15", "end": cursor, "limit": 1})
+            self.assertEqual(chart.status_code, 200, chart.text)
+            self.assertTrue(chart.json()["range"]["has_older"])
+            chart = client.get("/api/chart", params={
+                "timeframe": "M15", "replay_start": first, "replay_at": cursor, "limit": 2,
+            })
+            self.assertEqual(chart.status_code, 200, chart.text)
+            self.assertEqual([bar["time"] for bar in chart.json()["layers"]["candles"]], [first, cursor])
+            self.assertFalse(chart.json()["range"]["has_older"])
+            # The only available H1 candle has opened at 00:00 but closes at 01:00.
+            self.assertEqual(chart.json()["replay"]["execution_cutoff"], "2026-01-01T00:30:00+00:00")
+            self.assertIsNone(chart.json()["layers"]["atr"]["H1"]["as_of"])
+            h1_chart = client.get("/api/chart", params={
+                "timeframe": "H1", "replay_start": first, "replay_at": first,
+            })
+            self.assertEqual(h1_chart.status_code, 200, h1_chart.text)
+            self.assertEqual(h1_chart.json()["layers"]["atr"]["H1"]["as_of"], first)
+
     def test_replay_timeline_accepts_large_limit(self) -> None:
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

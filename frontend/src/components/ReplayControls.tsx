@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
-import type { ReplayTimeline } from "../types";
+import type { ReplayLineRun, ReplayTimeline } from "../types";
 
 type ReplayControlsProps = {
   isPlaying: boolean;
@@ -9,6 +9,10 @@ type ReplayControlsProps = {
   onPlayingChange: (playing: boolean) => void;
   onSpeedChange: (seconds: number) => void;
   onStep: (delta: number) => void;
+  onManualReplay?: () => void;
+  lineRuns: ReplayLineRun[];
+  lineRunId: string | null;
+  onLineRunChange: (id: string) => void;
 };
 
 export function ReplayControls({
@@ -19,6 +23,10 @@ export function ReplayControls({
   onPlayingChange,
   onSpeedChange,
   onStep,
+  onManualReplay,
+  lineRuns,
+  lineRunId,
+  onLineRunChange,
 }: ReplayControlsProps) {
   const count = timeline?.count ?? 0;
   const currentTime = timeline?.times[currentIndex] ?? null;
@@ -68,6 +76,24 @@ export function ReplayControls({
           />
         </label>
       </div>
+      {onManualReplay ? (
+        <button type="button" onClick={onManualReplay}
+          className="h-8 shrink-0 rounded border border-cyan-600/60 bg-cyan-950/40 px-2 text-xs text-cyan-200">
+          Manual Line
+        </button>
+      ) : null}
+      {lineRuns.length ? (
+        <select aria-label="Line Reaction backtest run" title={lineRunId ?? "Backtest run"} value={lineRunId ?? ""}
+          className="h-8 min-w-0 max-w-[16rem] rounded border border-ink-700 bg-ink-850 px-2 text-xs text-slate-200"
+          onChange={(event) => onLineRunChange(event.target.value)}>
+          <option value="">All trades · no replay Lines</option>
+          {lineRuns.map((run) => (
+            <option key={run.id} value={run.id}>
+              {`Line Reaction · ${run.line_source === "manual-replay" ? "Manual" : run.line_source === "h1-fibonacci" ? "Fibonacci" : run.swing_offset ?? "–"} · ${run.id.slice(-8)}`}
+            </option>
+          ))}
+        </select>
+      ) : null}
       <div className="w-full truncate text-right text-[10px] text-slate-400 sm:w-auto sm:text-xs">
         {currentTime ? (
           <>

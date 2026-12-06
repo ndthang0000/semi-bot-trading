@@ -12,6 +12,7 @@ import type { AddEntityKind, PlaybookKey, Timeframe, TradeVisibilityMode, ZoneVi
 import { MobileBottomSheet } from "./mobile/MobileBottomSheet";
 import { ManualAiModal } from "./ManualAiModal";
 import { NewsPill } from "./NewsWidget";
+import { parseChartTime, writeCandleWindow, type CandleWindow } from "../lib/candleWindow";
 
 type TopBarProps = {
   accountLabels?: string[];
@@ -22,29 +23,39 @@ type TopBarProps = {
   onOpenInspector: () => void;
   onRefresh: () => void;
   newsData?: NewsResponse | null;
+  candleWindow: CandleWindow;
+  onCandleWindowChange: (change: Partial<CandleWindow>, replace?: boolean) => void;
 };
 
 type MobilePanel = "layers" | "draw" | "more" | null;
 
 const MANUAL_AI_V1_ENABLED = false;
 
-export function TopBar({ accountLabels = [], currentPrice, isFetching, mode, onOpenInspector, onRefresh, priceChangePercent, newsData }: TopBarProps) {
-  const timeframe = useChartStore((state) => state.timeframe);
-  const limit = useChartStore((state) => state.limit);
-  const startIndex = useChartStore((state) => state.startIndex);
+export function TopBar({ accountLabels = [], currentPrice, isFetching, mode, onOpenInspector, onRefresh, priceChangePercent, newsData,
+  candleWindow, onCandleWindowChange }: TopBarProps) {
+  const { timeframe, limit, startIndex, at } = candleWindow;
+  const chartQuery = writeCandleWindow(window.location.search, candleWindow);
+  const historical = Boolean(at || startIndex !== null);
+  const goToTime = (value: string) => onCandleWindowChange({ at: value, startIndex: null });
   const autoRefreshEnabled = useChartStore((state) => state.autoRefreshEnabled);
   const addEntityKind = useChartStore((state) => state.addEntityKind);
   const selectedPlaybooks = useChartStore((state) => state.selectedPlaybooks);
-  const setTimeframe = useChartStore((state) => state.setTimeframe);
-  const setLimit = useChartStore((state) => state.setLimit);
-  const setStartIndex = useChartStore((state) => state.setStartIndex);
-  const shiftStartIndex = useChartStore((state) => state.shiftStartIndex);
+  const setTimeframe = (value: Timeframe) => onCandleWindowChange({ timeframe: value });
+  const setLimit = (value: number) => onCandleWindowChange({ limit: Math.min(15000, Math.max(50, Math.floor(value))) }, true);
+  const setStartIndex = (value: number | null) => onCandleWindowChange({
+    at: null, startIndex: value === null ? null : Math.max(0, Math.floor(value)),
+  });
+  const shiftStartIndex = (delta: number) => setStartIndex((startIndex ?? 0) + delta);
   const setAutoRefreshEnabled = useChartStore((state) => state.setAutoRefreshEnabled);
   const setAddEntityKind = useChartStore((state) => state.setAddEntityKind);
   const setQuickOrderOpen = useQuickOrderStore((state) => state.setOpen);
-  const autoRefreshActive = mode === "dashboard" && autoRefreshEnabled && startIndex === null;
+  const isLatest = mode === "dashboard" && !historical;
+  const showQuickOrder = selectedPlaybooks.includes("quick_order_v1");
+  const quickOrderTitle = isLatest ? "Đặt lệnh Market hoặc Limit trên chart"
+    : "Quick Order chỉ dùng ở Realtime · Latest";
+  const autoRefreshActive = mode === "dashboard" && autoRefreshEnabled && !historical;
   const autoRefreshLabel = autoRefreshEnabled
-    ? startIndex === null ? "Auto" : "Paused"
+    ? !historical ? "Auto" : "Paused"
     : "Manual";
   const [mobilePanel, setMobilePanel] = useState<MobilePanel>(null);
   const [manualAiOpen, setManualAiOpen] = useState(false);
@@ -56,7 +67,7 @@ export function TopBar({ accountLabels = [], currentPrice, isFetching, mode, onO
   const zoneEntityOptions = ADD_ENTITY_OPTIONS.filter((option) => allowedEntityKinds.has(option.kind));
   const canAddEntity = timeframe === "H1";
   const canCreateManualAi =
-    MANUAL_AI_V1_ENABLED && allowedEntityKinds.has("manual_ai") && mode === "dashboard" && startIndex === null;
+    MANUAL_AI_V1_ENABLED && allowedEntityKinds.has("manual_ai") && mode === "dashboard" && !historical;
 
   useEffect(() => {
     if (!canCreateManualAi) {
@@ -95,21 +106,24 @@ export function TopBar({ accountLabels = [], currentPrice, isFetching, mode, onO
           ) : null}
         </div>
         <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-slate-500">
-          <span>{mode === "replay" ? "Replay" : startIndex === null ? "Realtime · Latest" : `History · ${startIndex}`}</span>
+          <span>{mode === "replay" ? "Replay" : historical ? "History" : "Realtime · Latest"}</span>
           <span aria-hidden="true">·</span>
           <span className={currentSession.textClass}>{currentSession.label}</span>
           <span className="whitespace-nowrap tabular-nums">{sessionRemaining} remaining</span>
         </div>
       </div>
       <div className="flex items-center gap-1.5">
-        <button
-          className="h-10 rounded-lg border border-amber-300/40 bg-amber-400/10 px-3 text-xs font-black text-amber-100 active:bg-amber-400/20 disabled:opacity-40"
-          disabled={mode !== "dashboard" || startIndex !== null}
-          type="button"
-          onClick={() => setQuickOrderOpen(true)}
-        >
-          ORDER
-        </button>
+        {showQuickOrder ? (
+          <button
+            className="h-10 rounded-lg border border-amber-300/40 bg-amber-400/10 px-3 text-xs font-black text-amber-100 active:bg-amber-400/20 disabled:opacity-40"
+            disabled={!isLatest}
+            title={quickOrderTitle}
+            type="button"
+            onClick={() => setQuickOrderOpen(true)}
+          >
+            ORDER
+          </button>
+        ) : null}
         <button
           className="h-10 min-w-12 rounded-lg border border-cyan-400/35 bg-cyan-400/10 px-3 text-sm font-bold text-cyan-100 active:bg-cyan-400/20"
           type="button"
@@ -142,15 +156,17 @@ export function TopBar({ accountLabels = [], currentPrice, isFetching, mode, onO
       </div>
 
       <div className="flex min-w-0 items-center gap-2">
-        <button
-          className="flex h-9 items-center gap-1.5 rounded-md border border-amber-300/40 bg-amber-400/10 px-3 text-sm font-bold text-amber-100 transition hover:bg-amber-400/20 disabled:cursor-not-allowed disabled:opacity-40"
-          disabled={mode !== "dashboard" || startIndex !== null}
-          title="Place a Market or Limit order from the chart"
-          type="button"
-          onClick={() => setQuickOrderOpen(true)}
-        >
-          <Target size={15} /> Quick order
-        </button>
+        {showQuickOrder ? (
+          <button
+            className="flex h-9 items-center gap-1.5 rounded-md border border-amber-300/40 bg-amber-400/10 px-3 text-sm font-bold text-amber-100 transition hover:bg-amber-400/20 disabled:cursor-not-allowed disabled:opacity-40"
+            disabled={!isLatest}
+            title={quickOrderTitle}
+            type="button"
+            onClick={() => setQuickOrderOpen(true)}
+          >
+            <Target size={15} /> Quick order
+          </button>
+        ) : null}
         <div
           className="flex h-9 items-center overflow-hidden rounded-md border border-ink-700 bg-ink-850"
         >
@@ -177,7 +193,7 @@ export function TopBar({ accountLabels = [], currentPrice, isFetching, mode, onO
               <option disabled={!canCreateManualAi} value="manual_ai">Manual AI trade…</option>
             ) : null}
             {zoneEntityOptions.map((option) => (
-              <option disabled={option.kind.startsWith("line_") ? mode !== "dashboard" || startIndex !== null : !canAddEntity} key={option.kind} value={option.kind}>{option.label}</option>
+              <option disabled={option.kind.startsWith("line_") ? mode !== "dashboard" || historical : !canAddEntity} key={option.kind} value={option.kind}>{option.label}</option>
             ))}
           </select>
           {addEntityKind ? (
@@ -196,7 +212,7 @@ export function TopBar({ accountLabels = [], currentPrice, isFetching, mode, onO
             className={`rounded px-3 py-1.5 transition ${
               mode === "dashboard" ? "bg-cyan-400/15 font-semibold text-cyan-100" : "text-slate-400 hover:text-slate-100"
             }`}
-            href="/"
+            href={"/" + chartQuery}
           >
             Realtime
           </a>
@@ -204,7 +220,7 @@ export function TopBar({ accountLabels = [], currentPrice, isFetching, mode, onO
             className={`rounded px-3 py-1.5 transition ${
               mode === "replay" ? "bg-cyan-400/15 font-semibold text-cyan-100" : "text-slate-400 hover:text-slate-100"
             }`}
-            href="/replay-chart"
+            href={"/replay-chart" + chartQuery}
           >
             Replay
           </a>
@@ -230,6 +246,8 @@ export function TopBar({ accountLabels = [], currentPrice, isFetching, mode, onO
         <WindowMenu
           limit={limit}
           startIndex={startIndex}
+          at={at}
+          onGoToTime={goToTime}
           onLatest={() => setStartIndex(null)}
           onFirst={() => setStartIndex(0)}
           onShift={shiftStartIndex}
@@ -244,7 +262,7 @@ export function TopBar({ accountLabels = [], currentPrice, isFetching, mode, onO
               ? "border-cyan-500/60 bg-cyan-400/10 text-cyan-100"
               : "border-ink-700 bg-ink-800 text-slate-300 hover:border-cyan-500"
           }`}
-          title={startIndex === null ? "Toggle auto refresh every 60 seconds" : "Auto refresh is paused while viewing historical windows"}
+          title={!historical ? "Toggle auto refresh every 60 seconds" : "Auto refresh is paused while viewing historical windows"}
           type="button"
           onClick={() => setAutoRefreshEnabled(!autoRefreshEnabled)}
         >
@@ -299,7 +317,12 @@ export function TopBar({ accountLabels = [], currentPrice, isFetching, mode, onO
         newsData={newsData}
         onClose={() => setMobilePanel(null)}
         onRefresh={onRefresh}
-        startIndex={startIndex}
+        candleWindow={candleWindow}
+        chartQuery={chartQuery}
+        setLimit={setLimit}
+        setStartIndex={setStartIndex}
+        shiftStartIndex={shiftStartIndex}
+        onGoToTime={goToTime}
       />
     </MobileBottomSheet>
     </>
@@ -609,7 +632,12 @@ function MobileMorePanel({
   newsData,
   onClose,
   onRefresh,
-  startIndex,
+  candleWindow,
+  chartQuery,
+  setLimit,
+  setStartIndex,
+  shiftStartIndex,
+  onGoToTime,
 }: {
   autoRefreshActive: boolean;
   isFetching: boolean;
@@ -618,29 +646,33 @@ function MobileMorePanel({
   newsData?: NewsResponse | null;
   onClose: () => void;
   onRefresh: () => void;
-  startIndex: number | null;
+  candleWindow: CandleWindow;
+  chartQuery: string;
+  setLimit: (value: number) => void;
+  setStartIndex: (value: number | null) => void;
+  shiftStartIndex: (delta: number) => void;
+  onGoToTime: (value: string) => void;
 }) {
+  const { startIndex, at } = candleWindow;
   const autoRefreshEnabled = useChartStore((state) => state.autoRefreshEnabled);
   const selectedPlaybooks = useChartStore((state) => state.selectedPlaybooks);
   const setAutoRefreshEnabled = useChartStore((state) => state.setAutoRefreshEnabled);
-  const setLimit = useChartStore((state) => state.setLimit);
-  const setStartIndex = useChartStore((state) => state.setStartIndex);
-  const shiftStartIndex = useChartStore((state) => state.shiftStartIndex);
   const toggleSelectedPlaybook = useChartStore((state) => state.toggleSelectedPlaybook);
 
   return (
     <div className="grid gap-4 p-4">
       <div className="grid grid-cols-2 gap-2">
-        <a className={`grid h-12 place-items-center rounded-xl border text-sm font-semibold ${mode === "dashboard" ? "border-cyan-400 bg-cyan-400/10 text-cyan-100" : "border-ink-700 bg-ink-850 text-slate-300"}`} href="/">
+        <a className={`grid h-12 place-items-center rounded-xl border text-sm font-semibold ${mode === "dashboard" ? "border-cyan-400 bg-cyan-400/10 text-cyan-100" : "border-ink-700 bg-ink-850 text-slate-300"}`} href={"/" + chartQuery}>
           Realtime
         </a>
-        <a className={`grid h-12 place-items-center rounded-xl border text-sm font-semibold ${mode === "replay" ? "border-cyan-400 bg-cyan-400/10 text-cyan-100" : "border-ink-700 bg-ink-850 text-slate-300"}`} href="/replay-chart">
+        <a className={`grid h-12 place-items-center rounded-xl border text-sm font-semibold ${mode === "replay" ? "border-cyan-400 bg-cyan-400/10 text-cyan-100" : "border-ink-700 bg-ink-850 text-slate-300"}`} href={"/replay-chart" + chartQuery}>
           Replay
         </a>
       </div>
 
       <section className="grid gap-2">
         <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Candle window</div>
+        <GoToChartTime key={at ?? "latest"} at={at} onGo={(value) => { onGoToTime(value); onClose(); }} />
         <div className="grid grid-cols-2 gap-2">
           <label className="grid gap-1 text-xs text-slate-500">
             Limit
@@ -652,8 +684,8 @@ function MobileMorePanel({
           </label>
         </div>
         <div className="grid grid-cols-4 gap-2">
-          <MobileSmallButton label="Prev" disabled={startIndex === null || startIndex <= 0} onClick={() => shiftStartIndex(-limit)} />
-          <MobileSmallButton label="Next" onClick={() => shiftStartIndex(limit)} />
+          <MobileSmallButton label="Prev" disabled={Boolean(at) || startIndex === null || startIndex <= 0} onClick={() => shiftStartIndex(-limit)} />
+          <MobileSmallButton label="Next" disabled={Boolean(at)} onClick={() => shiftStartIndex(limit)} />
           <MobileSmallButton label="First" onClick={() => setStartIndex(0)} />
           <MobileSmallButton label="Latest" onClick={() => setStartIndex(null)} />
         </div>
@@ -717,9 +749,11 @@ type WindowMenuProps = {
   onFirst: () => void;
   onShift: (delta: number) => void;
   onStartIndexChange: (startIndex: number | null) => void;
+  at: string | null;
+  onGoToTime: (value: string) => void;
 };
 
-function WindowMenu({ limit, startIndex, onLatest, onFirst, onShift, onStartIndexChange }: WindowMenuProps) {
+function WindowMenu({ limit, startIndex, at, onGoToTime, onLatest, onFirst, onShift, onStartIndexChange }: WindowMenuProps) {
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
@@ -745,7 +779,7 @@ function WindowMenu({ limit, startIndex, onLatest, onFirst, onShift, onStartInde
         onClick={() => setOpen((value) => !value)}
       >
         <Rows3 size={15} />
-        <span>{startIndex === null ? "Latest" : `Start ${startIndex}`}</span>
+        <span>{at ? "Go to date" : startIndex === null ? "Latest" : `Start ${startIndex}`}</span>
         <ChevronDown className={open ? "rotate-180 transition" : "transition"} size={14} />
       </button>
 
@@ -759,7 +793,8 @@ function WindowMenu({ limit, startIndex, onLatest, onFirst, onShift, onStartInde
             <span className="text-xs text-slate-500">limit {limit}</span>
           </div>
 
-          <label className="grid gap-1 text-xs text-slate-500">
+          <GoToChartTime key={at ?? "latest"} at={at} onGo={(value) => { onGoToTime(value); setOpen(false); }} />
+          <label className="mt-3 grid gap-1 text-xs text-slate-400">
             Start index
             <input
               className="h-9 rounded-md border border-ink-700 bg-ink-850 px-3 text-sm text-slate-100 outline-none placeholder:text-slate-600"
@@ -778,7 +813,7 @@ function WindowMenu({ limit, startIndex, onLatest, onFirst, onShift, onStartInde
           <div className="mt-3 grid grid-cols-2 gap-2">
             <button
               className="inline-flex h-9 items-center justify-center gap-1 rounded-md border border-ink-700 bg-ink-850 text-slate-200 hover:border-cyan-500 disabled:cursor-not-allowed disabled:opacity-40"
-              disabled={startIndex === null || startIndex <= 0}
+              disabled={Boolean(at) || startIndex === null || startIndex <= 0}
               type="button"
               onClick={() => onShift(-limit)}
             >
@@ -788,6 +823,7 @@ function WindowMenu({ limit, startIndex, onLatest, onFirst, onShift, onStartInde
             <button
               className="inline-flex h-9 items-center justify-center gap-1 rounded-md border border-ink-700 bg-ink-850 text-slate-200 hover:border-cyan-500"
               type="button"
+              disabled={Boolean(at)}
               onClick={() => onShift(limit)}
             >
               Next
@@ -811,6 +847,27 @@ function WindowMenu({ limit, startIndex, onLatest, onFirst, onShift, onStartInde
         </div>
       ) : null}
     </div>
+  );
+}
+
+function GoToChartTime({ at, onGo }: { at: string | null; onGo: (value: string) => void }) {
+  const [date, setDate] = useState(() => at ? new Date(at).toISOString().slice(0, 16) : "");
+  return (
+    <form className="grid gap-1" onSubmit={(event) => {
+      event.preventDefault();
+      const value = parseChartTime(date);
+      if (value) onGo(value);
+    }}>
+      <label className="grid gap-1 text-xs text-slate-300">
+        Ngày và giờ (UTC)
+        <input required type="datetime-local" value={date} onChange={(event) => setDate(event.target.value)}
+          className="h-10 min-w-0 rounded-md border border-ink-700 bg-ink-850 px-2 text-sm text-slate-100 [color-scheme:dark]" />
+      </label>
+      <button type="submit" disabled={!date}
+        className="h-9 rounded-md border border-cyan-500/60 bg-cyan-400/10 text-sm font-semibold text-cyan-100 disabled:opacity-40">
+        Đi tới thời điểm
+      </button>
+    </form>
   );
 }
 

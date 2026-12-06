@@ -1,56 +1,103 @@
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { fetchChartPayload, fetchReplayTimeline, fetchSpreadSummary } from "../api/chart";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { HISTORY_PAGE_SIZE, MAX_CANDLE_WINDOW, useCandleWindow } from "../lib/candleWindow";
+import { fetchChartPayload, fetchReplayLineRuns, fetchReplayTimeline, fetchSpreadSummary } from "../api/chart";
 import { fetchAccountLabels } from "../api/accounts";
 import { fetchChartDrawings } from "../api/chartDrawings";
 import { ContextStrip } from "../components/ContextStrip";
 import { Inspector } from "../components/Inspector";
+import { ManualReplayWorkspace } from "../components/ManualReplayWorkspace";
 import { ReplayControls } from "../components/ReplayControls";
 import { TopBar } from "../components/TopBar";
 import { TradingChart } from "../components/TradingChart";
 import { MobileBottomSheet } from "../components/mobile/MobileBottomSheet";
 import type { NewsResponse } from "../api/chart";
 import { useChartStore } from "../store/chartStore";
+import { useQuickOrderStore } from "../store/quickOrderStore";
+import { canOpenQuickOrder } from "../lib/quickOrderConfig";
 import type { ChartPayload, PriceZone } from "../types";
 
 type ChartPageProps = {
   newsData?: NewsResponse | null;
 };
 
-export function ChartPage({ newsData }: ChartPageProps) {
+export function ChartPage(props: ChartPageProps) {
+  const [manual, setManual] = useState(false);
+  if (manual && window.location.pathname === "/replay-chart") {
+    return <ManualReplayWorkspace onExit={() => setManual(false)} />;
+  }
+  return <StandardChartPage {...props} onManualReplay={() => setManual(true)} />;
+}
+
+function StandardChartPage({ newsData, onManualReplay }: ChartPageProps & { onManualReplay: () => void }) {
   const queryClient = useQueryClient();
   const mode = window.location.pathname === "/replay-chart" ? "replay" : "dashboard";
   const isReplayRoute = mode === "replay";
   const symbol = useChartStore((state) => state.symbol);
-  const timeframe = useChartStore((state) => state.timeframe);
-  const limit = useChartStore((state) => state.limit);
-  const startIndex = useChartStore((state) => state.startIndex);
+  const candleWindow = useCandleWindow();
+  const { timeframe, limit, startIndex, at } = candleWindow.value;
+  const windowKey = JSON.stringify([mode, symbol, timeframe, limit, startIndex, at]);
+  const [history, setHistory] = useState({ key: "", extra: 0, replayStart: null as string | null });
+  const extra = history.key === windowKey ? history.extra : 0;
+  const effectiveLimit = Math.min(MAX_CANDLE_WINDOW, limit + extra);
+  const effectiveIndex = startIndex === null ? null : Math.max(0, startIndex - extra);
+  const [pagingKey, setPagingKey] = useState<string | null>(null);
+  const [pagingError, setPagingError] = useState<{ key: string; message: string } | null>(null);
+  const requestedPage = useRef<string | null>(null);
+  const currentWindow = useRef(windowKey);
+  currentWindow.current = windowKey;
   const activeZonesOnly = useChartStore((state) => state.activeZonesOnly);
   const selectedPlaybooks = useChartStore((state) => state.selectedPlaybooks);
   const autoRefreshEnabled = useChartStore((state) => state.autoRefreshEnabled);
   const selected = useChartStore((state) => state.selected);
   const [replayPlaying, setReplayPlaying] = useState(false);
   const [replaySpeedSeconds, setReplaySpeedSeconds] = useState(1);
-  const [replayIndex, setReplayIndex] = useState(0);
+  const [replayPosition, setReplayPosition] = useState({ key: "", index: 0 });
+  const replayIndex = replayPosition.key === windowKey ? replayPosition.index : 0;
+  const [preferredReplayRun, setPreferredReplayRun] = useState(
+    () => new URLSearchParams(window.location.search).get("replay_run_id") ?? undefined,
+  );
+  const replayRunsQuery = useQuery({
+    queryKey: ["replay-line-runs", symbol],
+    queryFn: () => fetchReplayLineRuns(symbol),
+    enabled: isReplayRoute,
+  });
+  const replayRuns = replayRunsQuery.data ?? [];
+  const replayRunId = isReplayRoute && selectedPlaybooks.includes("line_reaction_v1")
+    ? (preferredReplayRun === "" ? null : replayRuns.find((run) => run.id === preferredReplayRun)?.id ?? replayRuns[0]?.id ?? null)
+    : null;
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [mobileInspectorExpanded, setMobileInspectorExpanded] = useState(false);
-  const autoRefreshActive = !isReplayRoute && autoRefreshEnabled && startIndex === null;
+  const autoRefreshActive = !isReplayRoute && autoRefreshEnabled && startIndex === null && !at;
 
   const timelineQuery = useQuery({
-    queryKey: ["replay-timeline", symbol, timeframe, limit, startIndex],
-    queryFn: () => fetchReplayTimeline({ symbol, timeframe, limit, startIndex }),
+    queryKey: ["replay-timeline", symbol, timeframe, limit, startIndex, at],
+    queryFn: () => fetchReplayTimeline({ symbol, timeframe, limit, startIndex, at }),
     staleTime: 60_000,
     enabled: isReplayRoute,
   });
   const replayTimes = timelineQuery.data?.times ?? [];
   const replayAt = isReplayRoute ? replayTimes[replayIndex] ?? null : null;
-  const replayStart = isReplayRoute ? timelineQuery.data?.start ?? null : null;
+  const replayStart = isReplayRoute
+    ? (history.key === windowKey ? history.replayStart : null) ?? timelineQuery.data?.start ?? null
+    : null;
 
+  const chartFrameKey = JSON.stringify([windowKey, activeZonesOnly, selectedPlaybooks, replayAt, replayRunId]);
+  const lastChart = useRef<{ frameKey: string; limit: number; payload: ChartPayload } | null>(null);
   const chartQuery = useQuery({
-    queryKey: ["chart", mode, symbol, timeframe, limit, startIndex, activeZonesOnly, selectedPlaybooks, replayStart, replayAt],
-    queryFn: () => fetchChartPayload({ symbol, timeframe, limit, startIndex, activeZonesOnly, selectedPlaybooks, replayStart, replayAt }),
-    placeholderData: isReplayRoute ? keepPreviousData : undefined,
+    queryKey: ["chart", windowKey, effectiveLimit, effectiveIndex, activeZonesOnly, selectedPlaybooks, replayStart, replayAt, replayRunId],
+    queryFn: () => fetchChartPayload({
+      symbol, timeframe, limit: effectiveLimit, startIndex: isReplayRoute ? null : effectiveIndex,
+      activeZonesOnly, selectedPlaybooks, replayStart, replayAt, replayRunId,
+      end: isReplayRoute ? null : at,
+    }),
+    placeholderData: (previous, priorQuery) => {
+      if (!previous || priorQuery?.queryKey[1] !== windowKey) return undefined;
+      if (!isReplayRoute) return previous;
+      return (previous.replay?.backtest_run_id ?? null) === replayRunId && replayAt &&
+        previous.replay && previous.replay.as_of <= replayAt ? previous : undefined;
+    },
     refetchInterval: autoRefreshActive ? 60_000 : false,
     refetchIntervalInBackground: false,
     refetchOnReconnect: autoRefreshActive,
@@ -58,6 +105,28 @@ export function ChartPage({ newsData }: ChartPageProps) {
     staleTime: 10_000,
     enabled: !isReplayRoute || (replayStart !== null && replayAt !== null),
   });
+
+  useEffect(() => {
+    if (chartQuery.data && !chartQuery.isPlaceholderData && !chartQuery.isError) {
+      lastChart.current = { frameKey: chartFrameKey, limit: effectiveLimit, payload: chartQuery.data };
+    }
+  }, [chartFrameKey, chartQuery.data, chartQuery.isError, chartQuery.isPlaceholderData, effectiveLimit]);
+
+  const quickOrderAvailable = canOpenQuickOrder(selectedPlaybooks, !isReplayRoute && !at && startIndex === null);
+  useEffect(() => {
+    if (!quickOrderAvailable) useQuickOrderStore.getState().setOpen(false);
+  }, [quickOrderAvailable]);
+
+  const cachedChart = lastChart.current;
+  const canKeepHistoryFrame = cachedChart?.frameKey === chartFrameKey && cachedChart.limit < effectiveLimit;
+  const failedHistory = chartQuery.isError && canKeepHistoryFrame;
+  const chartPayload = chartQuery.data ?? (canKeepHistoryFrame ? cachedChart.payload : undefined);
+
+  useEffect(() => {
+    if (!replayRunId || selected?.kind !== "trade" || chartQuery.data?.replay?.backtest_run_id !== replayRunId) return;
+    const current = chartQuery.data.layers.trades.find((trade) => trade.id === selected.entity.id);
+    if (current !== selected.entity) useChartStore.getState().setSelected(current ? { kind: "trade", entity: current } : null);
+  }, [chartQuery.data, replayRunId, selected]);
 
   const accountsQuery = useQuery({
     queryKey: ["account-labels"],
@@ -72,6 +141,37 @@ export function ChartPage({ newsData }: ChartPageProps) {
     staleTime: 10_000,
     enabled: !isReplayRoute,
   });
+
+  const canLoadOlder = Boolean(!failedHistory && chartQuery.data?.range.has_older && effectiveLimit < MAX_CANDLE_WINDOW
+    && (isReplayRoute || effectiveIndex === null || effectiveIndex > 0));
+  const loadOlder = async () => {
+    const first = chartQuery.data?.range.start;
+    if (!first || !canLoadOlder || chartQuery.isFetching) return;
+    const request = JSON.stringify([windowKey, first]);
+    if (requestedPage.current === request) return;
+    requestedPage.current = request;
+    setPagingError(null);
+    const count = Math.min(HISTORY_PAGE_SIZE, MAX_CANDLE_WINDOW - effectiveLimit,
+      isReplayRoute ? HISTORY_PAGE_SIZE : effectiveIndex ?? HISTORY_PAGE_SIZE);
+    if (!isReplayRoute) {
+      setHistory({ key: windowKey, extra: extra + count, replayStart: null });
+      return;
+    }
+    setPagingKey(windowKey);
+    try {
+      const past = await fetchReplayTimeline({ symbol, timeframe, limit: count, startIndex: null, before: first });
+      if (currentWindow.current === windowKey && past.start && past.count) {
+        setHistory({ key: windowKey, extra: extra + past.count, replayStart: past.start });
+      }
+    } catch (error) {
+      if (currentWindow.current === windowKey) {
+        requestedPage.current = null;
+        setPagingError({ key: windowKey, message: error instanceof Error ? error.message : String(error) });
+      }
+    } finally {
+      if (currentWindow.current === windowKey) setPagingKey(null);
+    }
+  };
 
   const refreshChart = useCallback(() => {
     void chartQuery.refetch();
@@ -126,9 +226,13 @@ export function ChartPage({ newsData }: ChartPageProps) {
   });
 
   useEffect(() => {
-    setReplayIndex(0);
     setReplayPlaying(false);
-  }, [symbol, timeframe, limit, startIndex]);
+    setReplayPosition({ key: windowKey, index: 0 });
+    requestedPage.current = null;
+    setPagingKey(null);
+    useChartStore.getState().setAddEntityKind(null);
+    useChartStore.getState().setSelected(null);
+  }, [windowKey]);
 
   useEffect(() => {
     if (selected) setMobileInspectorOpen(true);
@@ -137,20 +241,24 @@ export function ChartPage({ newsData }: ChartPageProps) {
   useEffect(() => {
     if (!isReplayRoute || !replayPlaying || replayTimes.length === 0) return;
     const intervalId = window.setInterval(() => {
-      setReplayIndex((current) => {
+      setReplayPosition((position) => {
+        const current = position.key === windowKey ? position.index : 0;
         if (current >= replayTimes.length - 1) {
           setReplayPlaying(false);
-          return current;
+          return position;
         }
-        return current + 1;
+        return { key: windowKey, index: current + 1 };
       });
     }, replaySpeedSeconds * 1000);
     return () => window.clearInterval(intervalId);
-  }, [isReplayRoute, replayPlaying, replaySpeedSeconds, replayTimes.length]);
+  }, [isReplayRoute, replayPlaying, replaySpeedSeconds, replayTimes.length, windowKey]);
 
   const stepReplay = (delta: number) => {
     setReplayPlaying(false);
-    setReplayIndex((current) => clamp(current + delta, 0, Math.max(replayTimes.length - 1, 0)));
+    setReplayPosition((position) => ({
+      key: windowKey,
+      index: clamp((position.key === windowKey ? position.index : 0) + delta, 0, Math.max(replayTimes.length - 1, 0)),
+    }));
   };
 
   const replayControls = useMemo(
@@ -163,17 +271,17 @@ export function ChartPage({ newsData }: ChartPageProps) {
     [replayIndex, replayPlaying, replaySpeedSeconds, timelineQuery.data],
   );
 
-  const firstCandle = chartQuery.data?.layers.candles[0];
-  const lastCandle = chartQuery.data?.layers.candles.at(-1);
+  const firstCandle = chartPayload?.layers.candles[0];
+  const lastCandle = chartPayload?.layers.candles.at(-1);
   const priceChangePercent = firstCandle && lastCandle && firstCandle.open !== 0
     ? ((lastCandle.close - firstCandle.open) / firstCandle.open) * 100
     : null;
   const accountLabels = useMemo(
     () => Array.from(new Set([
       ...(accountsQuery.data ?? []),
-      ...(chartQuery.data?.layers.trades.map((trade) => trade.account_label).filter(Boolean) ?? []),
+      ...(chartPayload?.layers.trades.map((trade) => trade.account_label).filter(Boolean) ?? []),
     ])).sort((left, right) => left.localeCompare(right)),
-    [accountsQuery.data, chartQuery.data?.layers.trades],
+    [accountsQuery.data, chartPayload?.layers.trades],
   );
 
   return (
@@ -187,28 +295,44 @@ export function ChartPage({ newsData }: ChartPageProps) {
         onRefresh={refreshChart}
         priceChangePercent={priceChangePercent}
         newsData={newsData}
+        candleWindow={candleWindow.value}
+        onCandleWindowChange={candleWindow.update}
       />
       <main className="grid min-h-0 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px]">
         <section className={`grid min-h-0 ${isReplayRoute ? "grid-rows-[auto_auto_minmax(0,1fr)]" : "grid-rows-[auto_minmax(0,1fr)]"}`}>
-          <ContextStrip payload={chartQuery.data} onContextUpdated={() => chartQuery.refetch()} />
+          <ContextStrip payload={chartPayload} onContextUpdated={() => chartQuery.refetch()} />
           {isReplayRoute ? (
             <ReplayControls
               {...replayControls}
+              lineRuns={selectedPlaybooks.includes("line_reaction_v1") ? replayRuns : []}
+              lineRunId={replayRunId}
+              onLineRunChange={(id) => {
+                setReplayPlaying(false);
+                setPreferredReplayRun(id);
+                const url = new URL(window.location.href);
+                url.searchParams.set("replay_run_id", id);
+                window.history.replaceState(window.history.state, "", url);
+                useChartStore.getState().setSelected(null);
+              }}
               onPlayingChange={setReplayPlaying}
               onSpeedChange={setReplaySpeedSeconds}
               onStep={stepReplay}
+              onManualReplay={onManualReplay}
             />
           ) : null}
-          {chartQuery.isError ? (
+          {chartQuery.isError && !chartPayload ? (
             <div className="grid place-items-center bg-ink-950">
               <div className="flex max-w-md items-start gap-3 rounded-md border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-100">
                 <AlertTriangle className="mt-0.5 shrink-0" size={18} />
                 <span>{chartQuery.error.message}</span>
               </div>
             </div>
-          ) : chartQuery.data ? (
+          ) : chartPayload ? (
+            <div className="relative min-h-0">
             <TradingChart
-              payload={chartQuery.data}
+              payload={chartPayload}
+              viewIdentity={windowKey}
+              onLoadOlder={canLoadOlder ? loadOlder : undefined}
               drawings={drawingsQuery.data ?? []}
               spread={spreadQuery.data ?? null}
               newsData={newsData}
@@ -216,12 +340,29 @@ export function ChartPage({ newsData }: ChartPageProps) {
               onZonePersisted={handleZonePersisted}
               onDrawingsChanged={() => void drawingsQuery.refetch()}
             />
+            {pagingKey === windowKey || (canKeepHistoryFrame && chartQuery.isFetching)
+              || (extra > 0 && chartQuery.isPlaceholderData) ? (
+              <div role="status" className="pointer-events-none absolute left-3 top-3 z-50 rounded border border-ink-700 bg-ink-950 px-2 py-1 text-xs text-cyan-200">Đang tải nến cũ…</div>
+            ) : failedHistory ? (
+              <button type="button" disabled={chartQuery.isFetching}
+                onClick={() => void chartQuery.refetch()} title={chartQuery.error?.message}
+                className="absolute left-3 top-3 z-50 rounded border border-rose-500/50 bg-ink-950 px-2 py-1 text-xs text-rose-200">
+                {chartQuery.isFetching ? "Đang tải nến cũ…" : "Tải lại nến cũ"}
+              </button>
+            ) : pagingError?.key === windowKey ? (
+              <button type="button" onClick={() => void loadOlder()} title={pagingError.message}
+                className="absolute left-3 top-3 z-50 rounded border border-rose-500/50 bg-ink-950 px-2 py-1 text-xs text-rose-200">Tải lại nến cũ</button>
+            ) : null}
+            </div>
           ) : (
-            <div className="grid place-items-center bg-ink-950 text-sm text-slate-500">Loading chart...</div>
+            <div className="grid place-items-center bg-ink-950 text-sm text-slate-400">
+              {timelineQuery.isError ? timelineQuery.error.message : timelineQuery.data?.count === 0 && isReplayRoute
+                ? "Không có nến tại hoặc sau mốc này." : "Loading chart..."}
+            </div>
           )}
         </section>
         <div className="hidden min-h-0 lg:block">
-          <Inspector accountLabels={accountLabels} payload={chartQuery.data} onZoneUpdated={refreshChart} />
+          <Inspector accountLabels={accountLabels} payload={chartPayload} onZoneUpdated={refreshChart} />
         </div>
       </main>
       <MobileBottomSheet
@@ -232,7 +373,7 @@ export function ChartPage({ newsData }: ChartPageProps) {
         title={selected ? `Inspector · ${selected.kind}` : "Inspector"}
       >
         <div className="h-full min-h-[20rem]">
-          <Inspector accountLabels={accountLabels} payload={chartQuery.data} onZoneUpdated={refreshChart} />
+          <Inspector accountLabels={accountLabels} payload={chartPayload} onZoneUpdated={refreshChart} />
         </div>
       </MobileBottomSheet>
     </div>

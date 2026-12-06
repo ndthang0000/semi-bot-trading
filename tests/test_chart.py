@@ -277,6 +277,13 @@ class ChartPayloadTest(unittest.TestCase):
         self.assertEqual(12, len(metrics["legs"]))
         self.assertEqual("swing-2:swing-3", metrics["legs"][0]["id"])
         self.assertEqual("swing-13:swing-14", metrics["legs"][-1]["id"])
+        chart_metrics = build_wave_metrics(
+            points, candles, as_of="2026-01-02T15:00:00+00:00", include_all_legs=True,
+        )
+        self.assertEqual(14, len(chart_metrics["legs"]))
+        self.assertEqual("swing-0:swing-1", chart_metrics["legs"][0]["id"])
+        self.assertEqual(metrics["legs"], chart_metrics["legs"][-12:])
+        self.assertEqual(metrics["strength"], chart_metrics["strength"])
         self.assertEqual(4, metrics["strength"]["up_samples"])
         self.assertEqual(4, metrics["strength"]["down_samples"])
 

@@ -692,6 +692,7 @@ def create_app(config_path: Path | str = DEFAULT_CONFIG_PATH, env_path: Path | s
         end: str | None = None,
         replay_at: str | None = None,
         replay_start: str | None = None,
+        replay_run_id: str | None = None,
         active_zones_only: bool = False,
         playbooks: str | None = None,
         _: str = Depends(require_auth),
@@ -713,6 +714,7 @@ def create_app(config_path: Path | str = DEFAULT_CONFIG_PATH, env_path: Path | s
                         limit=limit,
                         replay_start=replay_start,
                         replay_at=replay_at,
+                        backtest_run_id=replay_run_id,
                         active_zones_only=active_zones_only,
                         allowed_playbooks=allowed_playbooks,
                     )
@@ -731,6 +733,10 @@ def create_app(config_path: Path | str = DEFAULT_CONFIG_PATH, env_path: Path | s
                         allowed_playbooks=allowed_playbooks,
                         macro_trend_config=config.macro_trend,
                     )
+                payload["range"]["has_older"] = conn.execute(
+                    """SELECT 1 FROM candles WHERE symbol=? AND timeframe=? AND open_time<? LIMIT 1""",
+                    (symbol or config.symbol, timeframe.upper(), payload["range"]["start"]),
+                ).fetchone() is not None
                 payload["layers"]["indicator_candles"] = load_chart_indicator_candles(
                     conn,
                     symbol or config.symbol,
@@ -878,14 +884,33 @@ def create_app(config_path: Path | str = DEFAULT_CONFIG_PATH, env_path: Path | s
             )
         return result
 
+    from .manual_line_replay import install_manual_replay_routes
+    install_manual_replay_routes(app, config, resolved_config_path, require_auth)
+
+    @app.get("/api/replay/line-runs")
+    def replay_line_runs(
+        symbol: str | None = None,
+        _: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        from .line_reaction_replay import list_backtest_line_runs
+        with connect(config.database) as conn:
+            init_db(conn)
+            return {"runs": list_backtest_line_runs(conn, symbol or config.symbol)}
+
     @app.get("/api/replay/timeline")
     def replay_timeline(
         symbol: str = Query(default=None),
         timeframe: str = Query(default="H1"),
         limit: int = Query(default=300, ge=1, le=MAX_CHART_LIMIT),
         start_index: int | None = Query(default=None, ge=0),
+        at: str | None = None,
+        before: str | None = None,
         _: str = Depends(require_auth),
     ) -> dict[str, Any]:
+        if sum(value is not None for value in (start_index, at, before)) > 1:
+            raise HTTPException(status_code=422, detail="Choose one of start_index, at or before")
+        at = require_timezone_aware_iso(at, "at").astimezone(UTC).isoformat() if at else None
+        before = require_timezone_aware_iso(before, "before").astimezone(UTC).isoformat() if before else None
         with connect(config.database) as conn:
             init_db(conn)
             resolved_symbol = symbol or config.symbol
@@ -900,7 +925,22 @@ def create_app(config_path: Path | str = DEFAULT_CONFIG_PATH, env_path: Path | s
                     (resolved_symbol, resolved_timeframe),
                 ).fetchone()["count"]
             )
-            if start_index is None:
+            if at:
+                rows = conn.execute(
+                    """SELECT open_time FROM candles
+                       WHERE symbol=? AND timeframe=? AND open_time>=?
+                       ORDER BY open_time LIMIT ?""",
+                    (resolved_symbol, resolved_timeframe, at, limit),
+                ).fetchall()
+            elif before:
+                rows = conn.execute(
+                    """SELECT open_time FROM (
+                         SELECT open_time FROM candles WHERE symbol=? AND timeframe=? AND open_time<?
+                         ORDER BY open_time DESC LIMIT ?
+                       ) ORDER BY open_time""",
+                    (resolved_symbol, resolved_timeframe, before, limit),
+                ).fetchall()
+            elif start_index is None:
                 rows = conn.execute(
                     """
                     SELECT open_time

@@ -31,6 +31,7 @@ def build_wave_metrics(
     *,
     as_of: str,
     leg_limit: int = WAVE_METRIC_LEG_LIMIT,
+    include_all_legs: bool = False,
 ) -> dict[str, Any]:
     """Measure confirmed ZigZag legs without leaking unconfirmed replay swings."""
     if leg_limit < 1:
@@ -158,7 +159,7 @@ def build_wave_metrics(
     up_change_pct = _latest_direction_change_pct(recent_legs, "up", WAVE_STRENGTH_SAMPLE_SIZE)
     down_change_pct = _latest_direction_change_pct(recent_legs, "down", WAVE_STRENGTH_SAMPLE_SIZE)
     return {
-        "legs": recent_legs,
+        "legs": legs if include_all_legs else recent_legs,
         "strength": {
             "up_median_price": round(up_median_price, 5) if up_median_price is not None else None,
             "down_median_price": round(down_median_price, 5) if down_median_price is not None else None,
@@ -710,10 +711,12 @@ def build_atr_snapshot(
     timeframes: list[str],
     period: int = 14,
     end: str | None = None,
+    *,
+    closed_as_of: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     result: dict[str, dict[str, Any]] = {}
     for timeframe in timeframes:
-        candles = load_chart_candles(conn, symbol, timeframe, period + 2, end=end)
+        candles = load_chart_candles(conn, symbol, timeframe, period + 2, end=end, closed_as_of=closed_as_of)
         atr_value = latest_atr(
             [
                 CandleSlice(
@@ -771,11 +774,13 @@ def build_rsi_snapshot(
     period: int = 14,
     slope_periods: tuple[int, ...] = (3, 5),
     end: str | None = None,
+    *,
+    closed_as_of: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     result: dict[str, dict[str, Any]] = {}
     limit = period + max(slope_periods, default=0) + 5
     for timeframe in timeframes:
-        candles = load_chart_candles(conn, symbol, timeframe, limit, end=end)
+        candles = load_chart_candles(conn, symbol, timeframe, limit, end=end, closed_as_of=closed_as_of)
         result[timeframe] = latest_rsi_snapshot(candles, period=period, slope_periods=slope_periods)
     return result
 
@@ -788,8 +793,10 @@ def load_chart_candles(
     start: str | None = None,
     end: str | None = None,
     start_index: int | None = None,
+    *,
+    closed_as_of: str | None = None,
 ) -> list[dict[str, Any]]:
-    if start_index is not None and start is None and end is None:
+    if start_index is not None and start is None and end is None and closed_as_of is None:
         rows = conn.execute(
             """
             SELECT open_time, close_time, open, high, low, close, volume
@@ -810,6 +817,9 @@ def load_chart_candles(
     if end:
         clauses.append("open_time <= ?")
         params.append(end)
+    if closed_as_of:
+        clauses.append("close_time <= ?")
+        params.append(closed_as_of)
 
     rows = conn.execute(
         f"""
@@ -1213,6 +1223,7 @@ def load_chart_trades(
     start: str,
     end: str,
     allowed_playbooks: set[str] | None = None,
+    backtest_run_id: str | None = None,
 ) -> list[dict[str, Any]]:
     playbook_clause = ""
     params: list[Any] = [symbol, end, start]
@@ -1222,6 +1233,13 @@ def load_chart_trades(
         placeholders = ", ".join("?" for _ in allowed_playbooks)
         playbook_clause = f" AND trade_ideas.playbook IN ({placeholders})"
         params.extend(sorted(allowed_playbooks))
+    trade_scope = (
+        "AND (trade_orders.status IN ('filled', 'closed', 'target_hit', 'stopped', 'time_exit')"
+        " OR (trade_orders.source = 'backtest' AND trade_orders.status IN ('overnight_flatten', 'weekend_flatten')))"
+    )
+    if backtest_run_id is not None:
+        trade_scope = "AND trade_orders.source='backtest' AND json_extract(trade_orders.metadata_json, '$.run_id')=?"
+        params.append(backtest_run_id)
 
     rows = conn.execute(
         f"""
@@ -1264,10 +1282,10 @@ def load_chart_trades(
         LEFT JOIN trade_reviews ON trade_reviews.trade_order_id = trade_orders.id
         WHERE trade_orders.symbol = ?
           AND trade_orders.opened_at IS NOT NULL
-          AND trade_orders.status IN ('filled', 'closed', 'target_hit', 'stopped', 'time_exit')
           AND trade_orders.opened_at <= ?
           AND (trade_orders.closed_at IS NULL OR trade_orders.closed_at >= ?)
           {playbook_clause}
+          {trade_scope}
         ORDER BY COALESCE(trade_orders.opened_at, trade_orders.created_at)
         """,
         params,
@@ -1461,7 +1479,7 @@ def build_chart_payload(
         macro_timeframe = str(macro_trend_config.timeframe)
         # Persisted contexts (including human overrides) win; the live value is a fallback.
         if "macro_trend" not in contexts.get(macro_timeframe, {}):
-            live_macro = compute_live_macro_trend_context(conn, symbol, macro_trend_config)
+            live_macro = compute_live_macro_trend_context(conn, symbol, macro_trend_config, end=context_as_of)
             if live_macro is not None:
                 contexts.setdefault(macro_timeframe, {})["macro_trend"] = live_macro
     strategy_end = None if is_latest_mode else range_end
@@ -1556,7 +1574,9 @@ def build_chart_payload(
         include_live_candle=is_latest_mode,
     )
     chart_structure = load_chart_structure(conn, symbol, effective_structure_timeframe, range_start, range_end)
-    wave_candles = load_chart_candles(conn, symbol, effective_structure_timeframe, 500, end=range_end)
+    wave_candles = load_chart_candles(
+        conn, symbol, effective_structure_timeframe, max(500, len(candles)), end=range_end,
+    )
     return {
         "version": CHART_PAYLOAD_VERSION,
         "symbol": symbol,
@@ -1573,7 +1593,7 @@ def build_chart_payload(
             "candles": candles,
             "structure": chart_structure,
             "structure_timeframe": effective_structure_timeframe,
-            "wave_metrics": build_wave_metrics(chart_structure, wave_candles, as_of=range_end),
+            "wave_metrics": build_wave_metrics(chart_structure, wave_candles, as_of=range_end, include_all_legs=True),
             "zones": zones,
             "contexts": contexts,
             "atr": build_atr_snapshot(conn, symbol, ["H1", "M15"], period=14, end=range_end),

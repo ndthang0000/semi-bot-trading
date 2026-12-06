@@ -43,15 +43,24 @@ def build_realtime_replay_payload(
     allowed_playbooks: set[str] | None = None,
     replay_enabled: bool = True,
     start_index: int | None = None,
+    backtest_run_id: str | None = None,
+    *,
+    manual_session: bool = False,
 ) -> dict[str, Any]:
-    candles = load_chart_candles(conn, symbol, timeframe, limit, start=replay_start, end=replay_at)
+    closed_as_of = replay_at if manual_session else None
+    candles = load_chart_candles(conn, symbol, timeframe, limit, start=replay_start, end=replay_at,
+                                 closed_as_of=closed_as_of)
     if not candles:
         raise ValueError(f"No replay candles found for {symbol} {timeframe}")
 
     range_start = candles[0]["time"]
     range_end = candles[-1]["time"]
+    execution_cutoff = replay_at if manual_session else candles[-1]["close_time"]
     structure_timeframe = config.bias.timeframe
-    structure_candles = load_chart_candles(conn, symbol, structure_timeframe, 3000, start=replay_start, end=replay_at)
+    structure_candles = load_chart_candles(
+        conn, symbol, structure_timeframe, max(3000, len(candles)), start=replay_start,
+        end=execution_cutoff, closed_as_of=execution_cutoff,
+    )
     structure_views = chart_candles_to_views(structure_candles)
     swing_config = config.swing_for(structure_timeframe)
     swing_points = detect_swing_structure(
@@ -147,7 +156,8 @@ def build_realtime_replay_payload(
 
     contexts = build_replay_contexts(symbol, structure_timeframe, structure_points, structure_views, config)
     chart_zones = [*human_zones, *[zone_to_chart(zone) for zone in [*zones, *smc_zones]]]
-    strategy_candles = load_chart_candles(conn, symbol, config.strategy.timeframe, 3000, start=replay_start, end=replay_at)
+    strategy_candles = load_chart_candles(conn, symbol, config.strategy.timeframe, 3000, start=replay_start,
+                                          end=execution_cutoff, closed_as_of=execution_cutoff)
     setup_candidates: list[dict[str, Any]] = []
     if strategy_candles:
         strategy_slices = chart_candles_to_slices(strategy_candles)
@@ -216,6 +226,17 @@ def build_realtime_replay_payload(
         for point in structure_points
         if range_start <= point.event_time <= range_end
     ]
+    trades = [] if manual_session and not backtest_run_id else load_chart_trades(
+        conn, symbol, range_start, execution_cutoff if backtest_run_id else range_end,
+        allowed_playbooks=allowed_playbooks, backtest_run_id=backtest_run_id,
+    )
+    replay_lines = []
+    if backtest_run_id:
+        from .line_reaction_replay import censor_future_trades, replay_backtest_lines
+        trades = censor_future_trades(trades, execution_cutoff)
+        if allowed_playbooks is None or "line_reaction_v1" in allowed_playbooks:
+            replay_lines = replay_backtest_lines(conn, backtest_run_id, symbol, range_start, execution_cutoff, trades)
+
     payload = {
         "version": CHART_PAYLOAD_VERSION,
         "symbol": symbol,
@@ -230,14 +251,19 @@ def build_realtime_replay_payload(
         },
         "layers": {
             "candles": candles,
+            **({"indicator_candles": load_chart_candles(conn, symbol, timeframe, limit + 1000,
+                                                        closed_as_of=closed_as_of)} if manual_session else {}),
             "structure": chart_structure,
             "structure_timeframe": structure_timeframe,
-            "wave_metrics": build_wave_metrics(chart_structure, structure_candles, as_of=replay_at),
+            "wave_metrics": build_wave_metrics(
+                chart_structure, structure_candles, as_of=execution_cutoff, include_all_legs=True,
+            ),
             "zones": chart_zones,
             "contexts": contexts,
-            "atr": build_atr_snapshot(conn, symbol, ["H1", "M15"], period=14, end=range_end),
-            "rsi": build_rsi_snapshot(conn, symbol, ["H1"], period=14, end=range_end),
-            "trades": load_chart_trades(conn, symbol, range_start, range_end, allowed_playbooks=allowed_playbooks),
+            "atr": build_atr_snapshot(conn, symbol, ["H1", "M15"], period=14, closed_as_of=execution_cutoff),
+            "rsi": build_rsi_snapshot(conn, symbol, ["H1"], period=14, closed_as_of=execution_cutoff),
+            "trades": trades,
+            "replay_lines": replay_lines,
             "setup_candidates": setup_candidates,
             "h1_impulse_markers": build_h1_impulse_marker_layer(
                 conn,
@@ -251,7 +277,7 @@ def build_realtime_replay_payload(
             "intraday_map": build_intraday_map(
                 conn,
                 symbol,
-                replay_at,
+                execution_cutoff,
             ),
         },
     }
@@ -260,6 +286,8 @@ def build_realtime_replay_payload(
             "enabled": True,
             "as_of": replay_at,
             "start": replay_start,
+            "backtest_run_id": backtest_run_id,
+            "execution_cutoff": execution_cutoff,
             "lookahead_guard": "detectors recomputed from replay window candles only",
         }
     return payload

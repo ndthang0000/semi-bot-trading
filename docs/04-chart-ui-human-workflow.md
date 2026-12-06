@@ -6,6 +6,20 @@ Chart UI là nơi human và bot gặp nhau. UI không chỉ hiển thị chart, 
 
 MVP UI là web app local, dark mode mặc định, tập trung một symbol XAUUSD với H1 + M15; M5 được dùng làm execution timeframe cho Manual AI. Replay mode là requirement bắt buộc để backtest trước khi nối MT5/live execution.
 
+## Candle Window
+
+Dùng **Candle window → Đi tới thời điểm** để mở chart tại ngày giờ UTC. URL
+lưu `at` (timestamp ISO), `tf` và `limit`. `start` hỗ trợ chế độ index cũ.
+**Latest** bỏ mốc lịch sử. Back/Forward của trình duyệt khôi phục cửa sổ đã mở.
+
+Kéo chart sát mép trái sẽ tải thêm tối đa 300 nến mỗi lượt và giữ vị trí
+đang xem. Realtime và Replay thường giới hạn 15.000 nến trong một cửa sổ.
+Manual Line Replay hỗ trợ tối đa 1.500 nến. Việc tải thêm dữ liệu bên trái
+trong Replay giữ nguyên nến đang phát.
+
+Ở chart thường, mốc ngày giờ là biên phải của cửa sổ. Trong Replay, mốc
+là thời điểm sớm nhất để bắt đầu phát.
+
 ## Layout MVP
 
 ```mermaid
@@ -105,8 +119,9 @@ ZigZag sử dụng. Các swing liên tiếp cùng phía được collapse về c
 nhất trước khi tạo leg, nên đường ZigZag và số đo sóng luôn cùng một nguồn dữ
 liệu. Replay chỉ dùng point có `confirmed_at <= as_of` để tránh look-ahead.
 
-Mỗi leg có hướng, start/end, số giá di chuyển, số nến và thời lượng. Payload chỉ
-giữ mười hai leg hoàn chỉnh gần nhất. Baseline mỗi hướng dùng median tối đa bốn
+Mỗi leg có hướng, start/end, số giá di chuyển, số nến và thời lượng. Chart nhận
+mọi leg hoàn chỉnh trong cửa sổ nến đã tải. Wave Strength vẫn dùng mười hai
+leg gần nhất. Baseline mỗi hướng dùng median tối đa bốn
 leg cùng hướng trước đó và loại leg cùng hướng mới nhất khỏi mẫu, để Latest không
 tự ảnh hưởng số liệu dùng so sánh. Ratio
 trên `1.25` là `buy`, dưới `0.8` là `sell`, còn lại là `balanced`; đây là mô tả
@@ -114,7 +129,8 @@ sức mạnh gần đây, không phải tín hiệu tự động hoặc dự đo
 
 Wave metrics thuộc trực tiếp layer `Structure + ZigZag`, không có toggle hoặc
 layer count riêng. Khi tắt Structure, ZigZag, swing marker, wave label và badge
-cùng ẩn; khi bật thì cùng hiện. Chart chỉ hiện tối đa mười hai label. Label neo tại swing kết thúc:
+cùng ẩn; khi bật thì cùng hiện. Chart vẽ label cho các leg có swing kết thúc
+trong vùng đang xem, kể cả khi kéo trái tải thêm nến. Label neo tại swing kết thúc:
 sóng tăng nằm phía trên swing high, sóng giảm nằm phía dưới swing low, với style
 nhỏ `+42.6 · 6H` màu xanh hoặc `−27.3 · 6H` màu đỏ. `H` biểu diễn số nến
 H1 thực tế, tránh weekend/market break làm thời lượng calendar bị phóng đại.
@@ -769,9 +785,10 @@ Xem docs/24-line-reaction-v1.md.
 ### Quick Order
 
 Quick Order là luồng đặt lệnh thủ công, dùng key `quick_order_v1` để lọc chart,
-Trade History và Journal nhưng không phụ thuộc state của strategy playbook. Nút `Quick order`
-chỉ mở tại `Realtime · Latest`; Replay và cửa sổ lịch sử không được tạo lệnh
-LIVE. Trader chọn BUY/SELL, Market/Limit và một hoặc nhiều account ngay trên
+Trade History và Journal. Nút **Quick order** chỉ hiện khi **Quick Order V1**
+được chọn trong Playbooks và chỉ bấm được tại **Realtime · Latest**. Bỏ chọn
+playbook sẽ ẩn nút và đóng panel đang mở.
+Trader chọn BUY/SELL, Market/Limit và một hoặc nhiều account ngay trên
 chart. Account FTMO đã ngừng hoạt động không còn xuất hiện trong Quick Order;
 lịch sử lệnh FTMO cũ vẫn được giữ nguyên để review. Ba đường Entry, SL và TP hiển thị trực tiếp trên chart: Entry chỉ kéo
 được với Limit, còn SL/TP kéo theo chiều dọc.

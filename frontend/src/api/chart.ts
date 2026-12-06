@@ -4,6 +4,7 @@ import type {
   PlaybookKey,
   PriceZone,
   ReplayTimeline,
+  ReplayLineRun,
   SpreadSummary,
   Timeframe,
   TradeHistoryResponse,
@@ -29,6 +30,8 @@ type ChartQuery = {
   selectedPlaybooks: PlaybookKey[];
   replayAt?: string | null;
   replayStart?: string | null;
+  replayRunId?: string | null;
+  end?: string | null;
 };
 
 export async function fetchChartPayload(query: ChartQuery): Promise<ChartPayload> {
@@ -51,6 +54,9 @@ export async function fetchChartPayload(query: ChartQuery): Promise<ChartPayload
     params.set("replay_start", query.replayStart);
   }
 
+  if (query.replayRunId) params.set("replay_run_id", query.replayRunId);
+  if (query.end) params.set("end", query.end);
+
   const response = await authFetch(`/api/chart?${params.toString()}`);
   if (!response.ok) {
     const body = await response.json().catch(() => null);
@@ -59,7 +65,16 @@ export async function fetchChartPayload(query: ChartQuery): Promise<ChartPayload
   return response.json();
 }
 
-export async function fetchReplayTimeline(query: Omit<ChartQuery, "activeZonesOnly" | "selectedPlaybooks" | "replayAt" | "replayStart">): Promise<ReplayTimeline> {
+export async function fetchReplayLineRuns(symbol: string): Promise<ReplayLineRun[]> {
+  const response = await authFetch(`/api/replay/line-runs?${new URLSearchParams({ symbol })}`);
+  if (!response.ok) throw new Error(`Backtest runs failed with ${response.status}`);
+  return (await response.json()).runs;
+}
+
+export async function fetchReplayTimeline(query: Pick<ChartQuery, "symbol" | "timeframe" | "limit" | "startIndex"> & {
+  at?: string | null;
+  before?: string;
+}): Promise<ReplayTimeline> {
   const params = new URLSearchParams({
     symbol: query.symbol,
     timeframe: query.timeframe,
@@ -68,6 +83,8 @@ export async function fetchReplayTimeline(query: Omit<ChartQuery, "activeZonesOn
   if (query.startIndex !== null) {
     params.set("start_index", String(query.startIndex));
   }
+  if (query.at) params.set("at", query.at);
+  if (query.before) params.set("before", query.before);
   const response = await authFetch(`/api/replay/timeline?${params.toString()}`);
   if (!response.ok) {
     const body = await response.json().catch(() => null);

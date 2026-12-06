@@ -1,6 +1,7 @@
 import { lineDraftFromPoints } from "./chart/lineDrawing";
 import { useLineReactionStore } from "../store/lineReactionStore";
 import { LineReactionLayer } from "./chart/LineReactionLayer";
+import { ReplayLineLayer, type ReplayLineBox } from "./chart/ReplayLineLayer";
 import { cancelLineReaction } from "../api/lineReaction";
 import {
   CandlestickSeries,
@@ -20,6 +21,7 @@ import { createChartDrawing, deleteChartDrawing, fetchCurrentBrokerDayVolumeProf
 import { h1ImpulsePreviewToSetupCandidate, previewH1Impulse, type H1ImpulsePreview, type H1ImpulseTargetMode } from "../api/h1Impulse";
 import { updateManualAiPlanLevels } from "../api/manualAi";
 import { updateQuickOrderLevels } from "../api/quickOrder";
+import { canOpenQuickOrder } from "../lib/quickOrderConfig";
 import { isEditableHotkeyTarget } from "../lib/appHotkeys";
 import { copyTextToClipboard } from "../lib/clipboard";
 import { toUnixTime } from "../lib/time";
@@ -76,7 +78,7 @@ import { QuickOrderOverlay } from "./chart/QuickOrderOverlay";
 import { WaveStrengthBadge } from "./chart/WaveStrengthBadge";
 import { levelStatusLabel, selectIntradayLevels } from "./chart/intradayMap";
 import { formatWaveDuration, formatWaveLegLabel } from "./chart/waveMetrics";
-import { type DrawingPoint, type FibExtensionPreview, type MeasurePreview, type PriceGuide, type RenderedChartDrawing } from "./chart/ChartDrawingLayer";
+import { ChartDrawingLayer, type DrawingPoint, type FibExtensionPreview, type MeasurePreview, type PriceGuide, type RenderedChartDrawing } from "./chart/ChartDrawingLayer";
 import { candleSeriesKey, classifyCandleSeriesChange } from "./chart/candleUpdates";
 import { buildEmaSeriesData } from "./chart/ema";
 import {
@@ -118,9 +120,13 @@ type TradingChartProps = {
   drawings?: ChartDrawing[];
   spread?: SpreadSummary | null;
   newsData?: NewsResponse | null;
-  onEntityCreated: () => void;
+  onEntityCreated?: () => void;
   onZonePersisted?: (zone: PriceZone) => void;
   onDrawingsChanged?: () => void;
+  onReplayPricePick?: (price: number) => void;
+  onReplayLineSelect?: (id: string) => void;
+  viewIdentity?: string;
+  onLoadOlder?: () => void;
 };
 
 type ManualDrawState = {
@@ -148,7 +154,7 @@ const MIN_ZONE_HEIGHT = 0.01;
 const MIN_ZONE_DURATION_SECONDS = 60;
 
 
-export function TradingChart({ payload, drawings = [], spread, newsData, onEntityCreated, onZonePersisted, onDrawingsChanged }: TradingChartProps) {
+export function TradingChart({ payload, drawings = [], spread, newsData, onEntityCreated, onZonePersisted, onDrawingsChanged, onReplayPricePick, onReplayLineSelect, viewIdentity, onLoadOlder }: TradingChartProps) {
   const [lineDraw, setLineDraw] = useState<{ start: DrawingPoint; end: DrawingPoint } | null>(null);
   const lineKind = useChartStore(state => state.addEntityKind);
   const isLineDrawing = lineKind === "line_buy" || lineKind === "line_sell";
@@ -194,6 +200,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
   const [structureDots, setStructureDots] = useState<StructureDot[]>([]);
   const [swingDots, setSwingDots] = useState<SwingDot[]>([]);
   const [tradeBoxes, setTradeBoxes] = useState<TradeBox[]>([]);
+  const [replayLineBoxes, setReplayLineBoxes] = useState<ReplayLineBox[]>([]);
   const [setupBoxes, setSetupBoxes] = useState<SetupBox[]>([]);
   const [manualAiLevelEdit, setManualAiLevelEdit] = useState<ManualAiLevelEditState | null>(null);
   const [m15TriggerMarkers, setM15TriggerMarkers] = useState<M15TriggerMarker[]>([]);
@@ -259,6 +266,8 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
   const maxVisibleZonesRef = useRef(maxVisibleZones);
   const addEntityKindRef = useRef(addEntityKind);
   const onEntityCreatedRef = useRef(onEntityCreated);
+  const loadOlderRef = useRef(onLoadOlder);
+  loadOlderRef.current = onLoadOlder;
   const onZonePersistedRef = useRef(onZonePersisted);
   const newsDataRef = useRef(newsData);
   const drawingsRef = useRef(drawings);
@@ -320,7 +329,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
     () => `${payload.symbol}:${payload.timeframe}:${candleSeriesKey(candleData)}`,
     [candleData, payload.symbol, payload.timeframe],
   );
-  const viewKey = `${payload.symbol}:${payload.timeframe}:${payload.range.limit}:${payload.range.start_index ?? "latest"}`;
+  const viewKey = viewIdentity ?? `${payload.symbol}:${payload.timeframe}:${payload.range.limit}:${payload.range.start_index ?? "latest"}`;
   const setupStateByZone = useMemo(() => buildSetupStateByZone(payload.layers.setup_candidates), [payload.layers.setup_candidates]);
 
   showZonesRef.current = showZones;
@@ -463,7 +472,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
       ({ x, y }) => x >= -12 && x <= plotWidth + 12 && y >= -12 && y <= height + 12,
     );
     const visibleSwings = allSwings.filter(({ x, y }) => x >= -12 && x <= plotWidth + 12 && y >= -12 && y <= height + 12);
-    const chartTrades =
+    const chartTrades = currentPayload.replay?.manual_session ? currentPayload.layers.trades :
       tradeVisibilityModeRef.current === "off"
         ? []
         : filterTradesByAccount(currentPayload.layers.trades, tradeAccountLabelRef.current).filter(
@@ -476,6 +485,19 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
       return box ? [box] : [];
     });
     const trades = groupTradeBoxesByCandidate(tradeBoxes);
+    const rangeStart = toUnixTime(currentPayload.range.start);
+    const rangeEnd = toUnixTime(currentPayload.range.end);
+    const replayBoxes = (currentPayload.layers.replay_lines ?? []).flatMap((line) => {
+      const leftTime = Math.max(rangeStart, toUnixTime(line.visible_from ?? line.armed_at));
+      const rightTime = line.ended_at ? Math.min(rangeEnd, toUnixTime(line.ended_at)) : rangeEnd;
+      const left = interpolateChartX(timeScale, Math.min(leftTime, rangeEnd), candleDataRef.current);
+      const right = currentPayload.replay?.manual_session && !line.ended_at
+        ? plotWidth - 4 : interpolateChartX(timeScale, rightTime, candleDataRef.current);
+      const y = series.priceToCoordinate(line.price);
+      if (left === null || right === null || y === null || y < 0 || y > height || right < 0 || left > plotWidth) return [];
+      const x = Math.max(0, Math.min(left, plotWidth - 20));
+      return [{ line, x, y, width: Math.max(20, Math.min(plotWidth, right) - x) }];
+    });
     const visibleSetupCandidates = [
       ...currentPayload.layers.setup_candidates,
       ...(selectedPlaybooksRef.current.includes("h1_impulse_retest_v1") ? h1ImpulsePreviewsRef.current : []),
@@ -522,7 +544,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
         })
       : [];
     const waveLegs = showStructureRef.current
-      ? (currentPayload.layers.wave_metrics?.legs ?? []).slice(-12)
+      ? currentPayload.layers.wave_metrics?.legs ?? []
       : [];
     const waveMarkers = waveLegs.flatMap((leg) => {
       const endX = timeScale.timeToCoordinate(toUnixTime(leg.end_time));
@@ -629,6 +651,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
     setStructureDots(visibleStructurePoints.filter((dot) => !readSwingType(dot.point)));
     setSwingDots(visibleSwings);
     setTradeBoxes(trades);
+    setReplayLineBoxes(replayBoxes);
     setSetupBoxes(chartSetups);
     setM15TriggerMarkers(m15Triggers);
     setH1ImpulseChartMarkers(h1Markers);
@@ -879,7 +902,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
         });
       }
       exitManualAiSetupInteraction();
-      onEntityCreatedRef.current();
+      onEntityCreatedRef.current?.();
     } catch (error) {
       setManualAiLevelEdit((current) => current ? {
         ...current,
@@ -1335,6 +1358,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
 
   useEffect(() => {
     const hotkeys = (event: KeyboardEvent) => {
+      if (payloadRef.current.replay?.manual_session) return;
       const selectedLineId = useLineReactionStore.getState().selectedId;
       if (event.key === "Escape" && selectedLineId) {
         useLineReactionStore.getState().select(null);
@@ -1517,7 +1541,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
       setAddEntityKind(null);
       setSelected({ kind: "zone", entity: created });
       restoreLockedViewport(chartRef.current, lockedViewportRef);
-      onEntityCreatedRef.current();
+      onEntityCreatedRef.current?.();
     } catch (err) {
       updateDrawPreview(null);
       setDrawError(err instanceof Error ? err.message : "Could not create entity.");
@@ -1526,6 +1550,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
 
   const beginZoneDrag = useCallback(
     (event: ReactPointerEvent<HTMLElement>, box: ZoneBox, mode: ZoneDragMode) => {
+      if (payloadRef.current.replay?.manual_session) return;
       const pointerPrice = priceFromClientY(event.clientY);
       const needsPointerTime = mode === "move" || mode === "resize-left" || mode === "resize-right";
       const pointerTime = needsPointerTime ? timeFromClientX(event.clientX) : null;
@@ -1625,7 +1650,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
         if (onZonePersistedRef.current) {
           onZonePersistedRef.current(updated);
         } else {
-          onEntityCreatedRef.current();
+          onEntityCreatedRef.current?.();
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : "Could not save zone drag.";
@@ -1926,7 +1951,16 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
       scheduleOverlayRecalc();
     };
     chart.timeScale().subscribeVisibleTimeRangeChange(syncViewportAndOverlay);
-    chart.timeScale().subscribeVisibleLogicalRangeChange(syncViewportAndOverlay);
+    let previousLeft = chart.timeScale().getVisibleLogicalRange()?.from;
+    const onLogicalRangeChanged: Parameters<ReturnType<IChartApi["timeScale"]>["subscribeVisibleLogicalRangeChange"]>[0] = (range) => {
+      syncViewportAndOverlay();
+      if (range && previousLeft !== undefined && range.from < previousLeft && range.from < 35
+        && manualViewportRef.current && !lockedViewportRef.current) {
+        loadOlderRef.current?.();
+      }
+      previousLeft = range?.from;
+    };
+    chart.timeScale().subscribeVisibleLogicalRangeChange(onLogicalRangeChanged);
 
     const syncDuringPointerMove = () => {
       lastViewportRef.current = readCurrentViewport(chart);
@@ -1976,7 +2010,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
       resizeObserver.disconnect();
       chart.unsubscribeClick(selectCandleAtClick);
       chart.timeScale().unsubscribeVisibleTimeRangeChange(syncViewportAndOverlay);
-      chart.timeScale().unsubscribeVisibleLogicalRangeChange(syncViewportAndOverlay);
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(onLogicalRangeChanged);
       container.removeEventListener("pointerdown", startChartInteraction);
       container.removeEventListener("pointermove", syncDuringPointerMove);
       container.removeEventListener("wheel", syncDuringWheel);
@@ -2084,7 +2118,11 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
       return;
     }
 
-    // Full reload path (window change, symbol/timeframe change, or replay mode).
+    // Prepending data changes logical indices. Measure the same candle before
+    // and after updating all series so the visible chart stays under the cursor.
+    const oldFirst = prevData[0]?.time;
+    const prepending = isSameView && oldFirst !== undefined && Number(candleData[0]?.time) < Number(oldFirst);
+    const oldAnchorIndex = prepending ? chart.timeScale().timeToIndex(oldFirst) : null;
     series.setData(candleData);
     scaleAnchorSeriesRef.current?.setData(
       buildScaleAnchorData(
@@ -2097,6 +2135,14 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
     appliedCandleKeyRef.current = candleKey;
     appliedCandleDataRef.current = candleData;
     appliedViewKeyRef.current = viewKey;
+    const newAnchorIndex = prepending ? chart.timeScale().timeToIndex(oldFirst) : null;
+    const shift = oldAnchorIndex !== null && newAnchorIndex !== null ? newAnchorIndex - oldAnchorIndex : 0;
+    const restoredRange = visibleRange && shift
+      ? { from: visibleRange.from + shift, to: visibleRange.to + shift } as typeof visibleRange
+      : visibleRange;
+    if (lockedViewport && restoredRange && shift) {
+      lockedViewportRef.current = { ...lockedViewport, logicalRange: restoredRange };
+    }
     if (isReplay) {
       if (previousViewKey !== viewKey || visiblePriceRange === null) {
         manualViewportRef.current = false;
@@ -2107,8 +2153,8 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
         );
         replayPriceRangeRef.current = applyReplayPriceViewport(chart, candleData, true);
       } else {
-        if (visibleRange) {
-          chart.timeScale().setVisibleLogicalRange(visibleRange);
+        if (restoredRange) {
+          chart.timeScale().setVisibleLogicalRange(restoredRange);
         }
         if (manualViewportRef.current) {
           chart.priceScale("right").setAutoScale(false);
@@ -2131,7 +2177,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
     } else {
       // Same view but non-incremental (e.g. many candles changed at once).
       // Restore viewport — defer one frame so setData's internal layout finishes first.
-      const restoreRange = visibleRange;
+      const restoreRange = restoredRange;
       const restorePriceRange = visiblePriceRange;
       requestAnimationFrame(() => {
         if (restoreRange) chart.timeScale().setVisibleLogicalRange(restoreRange);
@@ -2251,7 +2297,20 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
         />
       ) : null}
       {!payload.replay && lineReactionSelected ? <LineReactionLayer chartRef={chartRef} seriesRef={candleSeriesRef} candles={payload.layers.candles} /> : null}
-      {!payload.replay ? (
+      {payload.replay?.backtest_run_id && (lineReactionSelected || payload.replay.manual_session) ? (
+        <ReplayLineLayer
+          key={payload.replay.backtest_run_id}
+          symbolRunId={payload.replay.backtest_run_id}
+          boxes={replayLineBoxes}
+          lines={payload.layers.replay_lines ?? []}
+          selectedTrade={selected?.kind === "trade" ? selected.entity : null}
+          trades={payload.layers.trades}
+          onSelectTrade={selectTrade}
+          onSelectLine={onReplayLineSelect}
+        />
+      ) : null}
+      {canOpenQuickOrder(selectedPlaybooks, !payload.replay && payload.range.start_index === null
+        && !payload.range.requested_start && !payload.range.requested_end) ? (
         <QuickOrderOverlay
           symbol={payload.symbol}
           chartPrice={payload.layers.candles.at(-1)?.close ?? 0}
@@ -2260,7 +2319,20 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
           clientYToPrice={priceFromClientY}
         />
       ) : null}
-      <ChartDrawingControls
+      {payload.replay?.manual_session ? (
+        <ChartDrawingLayer
+          drawings={renderedDrawings}
+          measure={null}
+          fibExtensionPreview={null}
+          priceGuide={null}
+          plotWidth={drawingPlotWidth}
+          selectedId={null}
+          onSelect={() => undefined}
+          onDelete={() => undefined}
+          onMoveStart={() => undefined}
+          onRangeMoveStart={() => undefined}
+        />
+      ) : <ChartDrawingControls
         drawings={renderedDrawings}
         measure={measurePreview}
         fibExtensionPreview={fibExtensionPreview}
@@ -2304,8 +2376,18 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
           setPendingNote(null);
           changeDrawingTool("cursor");
         }}
-      />
-      {addEntityKind ? (
+      />}
+      {onReplayPricePick ? (
+        <div className="absolute bottom-7 left-0 top-0 z-[65] cursor-crosshair"
+          style={{ width: drawingPlotWidth }}
+          aria-label="Chọn giá đặt Line trên chart"
+          onClick={(event) => {
+            event.stopPropagation();
+            const picked = priceFromClientY(event.clientY);
+            if (picked !== null && Number.isFinite(picked)) onReplayPricePick(picked);
+          }} />
+      ) : null}
+      {addEntityKind && !payload.replay?.manual_session ? (
         <div
           className="absolute inset-0 z-40 cursor-crosshair"
           onClick={(event) => event.stopPropagation()}
@@ -2338,7 +2420,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
           bias={payload.layers.contexts.H1?.bias?.effective_value ?? "neutral"}
         />
       ) : null}
-      {showStructure && !addEntityKind ? (
+      {showStructure && (!addEntityKind || payload.replay?.manual_session) ? (
         <WaveStrengthBadge metrics={payload.layers.wave_metrics} />
       ) : null}
       <div className="pointer-events-none absolute inset-0">

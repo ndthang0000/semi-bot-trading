@@ -486,6 +486,47 @@ export type WaveMetrics = {
   };
 };
 
+export type ReplayLineEvent = {
+  at: string;
+  event: string;
+  reason?: string;
+  h1_close?: number;
+  penetration?: number;
+  breakout_margin?: number | null;
+  consecutive_closes?: number | null;
+  signal?: {
+    signal_time: string;
+    reference_price: number;
+    recovery_long_size?: number;
+    recovery_short_size?: number;
+    recovery_price_threshold?: number | null;
+  };
+};
+
+export type ReplayLine = {
+  id: string;
+  direction: "long" | "short";
+  price: number;
+  armed_at: string;
+  visible_from?: string;
+  expires_at: string;
+  ended_at: string | null;
+  state: string;
+  trade_id: string | null;
+  events: ReplayLineEvent[];
+  fibonacci?: { ratio: number; size: number; start_price: number; end_price: number } | null;
+};
+
+export type ReplayLineRun = {
+  id: string;
+  created_at: string;
+  trade_count: number;
+  start: string | null;
+  end: string | null;
+  swing_offset: number | null;
+  line_source?: string | null;
+};
+
 export type ChartPayload = {
   version: number;
   symbol: string;
@@ -497,6 +538,7 @@ export type ChartPayload = {
     start_index: number | null;
     requested_start: string | null;
     requested_end: string | null;
+    has_older?: boolean;
   };
   layers: {
     candles: ChartCandle[];
@@ -509,6 +551,7 @@ export type ChartPayload = {
     atr: Record<string, AtrSnapshot>;
     rsi: Record<string, RsiSnapshot>;
     trades: TradeOrder[];
+    replay_lines?: ReplayLine[];
     setup_candidates: SetupCandidate[];
     h1_impulse_markers: H1ImpulseMarker[];
     m15_triggers: M15TriggerOverlay[];
@@ -519,6 +562,9 @@ export type ChartPayload = {
     enabled: boolean;
     as_of: string;
     start?: string;
+    backtest_run_id?: string | null;
+    execution_cutoff?: string;
+    manual_session?: boolean;
     lookahead_guard: string;
   };
 };

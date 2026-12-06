@@ -1,12 +1,13 @@
 import { LineReactionPanel } from "./inspector/LineReactionPanel";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, History, Layers, Maximize2, Minimize2, MousePointer2, Sigma, Target } from "lucide-react";
+import { ChevronDown, ChevronRight, Copy, History, Layers, Maximize2, Minimize2, MousePointer2, Sigma, Target } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { fetchTradeHistory } from "../api/chart";
 import { cancelManualAiPlan, rejectManualAiPlan, updateManualAiPlanLevels } from "../api/manualAi";
 import { cancelQuickOrder } from "../api/quickOrder";
 import { normalizeTradeReactionFilter, TRADE_REACTION_FILTERS } from "../lib/tradeHistoryFilters";
 import { accountBadgeClass } from "../lib/accountPresentation";
+import { copyTextToClipboard } from "../lib/clipboard";
 import { compactTime, localDateTime, price } from "../lib/time";
 import { useChartStore } from "../store/chartStore";
 import { useLineReactionStore } from "../store/lineReactionStore";
@@ -15,7 +16,7 @@ import { TradeDetails } from "./inspector/TradeDetails";
 import { ZoneEditor } from "./inspector/ZoneEditor";
 import { ZoneImportModal } from "./inspector/ZoneImportModal";
 import { MysticImportIcon } from "./inspector/MysticImportIcon";
-import { isZoneVisibleForPlaybooks } from "./chart/chartCore";
+import { isZoneVisibleForPlaybooks, readSwingType } from "./chart/chartCore";
 import { canonicalH1EntrySource, h1EntrySourceKind } from "./chart/h1EntrySources";
 import { H1ImpulseExecuteModal } from "./chart/H1ImpulseExecuteModal";
 import { H1ExpiryEditDialog } from "./chart/H1ExpiryEditDialog";
@@ -162,6 +163,28 @@ export function Inspector({ accountLabels = [], payload, onZoneUpdated }: Inspec
         />
       ) : activeTab === "setups" ? (
         <SetupsPanel candidates={setupCandidates} m15Triggers={payload?.layers.m15_triggers ?? []} zones={zones} onChanged={onZoneUpdated} showToast={showToast} />
+      ) : payload?.replay?.backtest_run_id ? (
+        <section className="min-h-0 overflow-y-auto p-4 text-sm">
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">Replay trades</h3>
+          {payload.layers.trades.length ? (
+            <div className="grid gap-2">
+              {[...payload.layers.trades].reverse().map((trade) => (
+                <button key={trade.id} type="button"
+                  className="grid gap-1 rounded border border-ink-700 p-2 text-left hover:border-cyan-400/70"
+                  onClick={() => {
+                    setSelected({ kind: "trade", entity: trade });
+                    setActiveTab("zones");
+                    focusTrade(trade);
+                  }}>
+                  <span>{trade.direction.toUpperCase()} {price(trade.entry_price)} · {trade.status}</span>
+                  <span className="text-xs text-slate-400">
+                    {compactTime(trade.opened_at)} · {trade.pnl_r == null ? "Open" : `${trade.pnl_r.toFixed(2)}R`}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : <p className="text-slate-500">No fills in this replay window.</p>}
+        </section>
       ) : (
         <TradesTab
           accountLabels={accountLabels}
@@ -546,6 +569,7 @@ function ZonesTab({
   showReactionLines: boolean;
 }) {
   const [isImportOpen, setIsImportOpen] = useState(false);
+  const swingId = selected?.kind === "structure" && readSwingType(selected.entity) ? selected.entity.id : null;
   return (
     <div className="min-h-0 overflow-y-auto overscroll-contain">
       {isImportOpen ? (
@@ -565,6 +589,24 @@ function ZonesTab({
         <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">
           <MousePointer2 size={14} />
           Selected
+          {swingId ? (
+            <button
+              type="button"
+              aria-label="Copy swing ID"
+              className="ml-auto inline-flex items-center gap-1 rounded border border-ink-700 px-2 py-1 normal-case tracking-normal text-slate-300 transition hover:border-cyan-400/60 hover:text-cyan-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400"
+              onClick={async () => {
+                try {
+                  await copyTextToClipboard(swingId);
+                  showToast("success", "Swing ID copied.");
+                } catch {
+                  showToast("error", "Could not copy swing ID.");
+                }
+              }}
+            >
+              <Copy size={12} aria-hidden="true" />
+              Copy ID
+            </button>
+          ) : null}
         </div>
         {!selected ? (
           <div className="rounded-md border border-dashed border-ink-700 p-4 text-sm text-slate-500">Click a price area, marker, or reaction line</div>
