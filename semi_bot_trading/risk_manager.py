@@ -240,7 +240,9 @@ class RiskManager:
         volume_min = float(symbol_trade_info.get("volume_min") or MIN_LOT)
         volume_max = float(symbol_trade_info.get("volume_max") or MAX_LOT)
         volume_step = float(symbol_trade_info.get("volume_step") or 0.01)
-        if self.profile.name.lower().startswith("ftmo") and raw_lot < max(MIN_LOT, volume_min):
+        lot_size = lot_size_within_budget(raw_lot, volume_min=volume_min, volume_max=volume_max,
+                                          volume_step=volume_step)
+        if lot_size == 0:
             return RiskAssessment(
                 allowed=False,
                 lot_size=0.0,
@@ -253,7 +255,6 @@ class RiskManager:
                 daily_loss=daily_loss,
                 daily_loss_limit=daily_loss_limit,
             )
-        lot_size = _clamp_lot(raw_lot, volume_min=volume_min, volume_max=volume_max, volume_step=volume_step)
 
         clamped_warning = ""
         if raw_lot > MAX_LOT:
@@ -305,6 +306,14 @@ def get_today_realized_loss(conn: Connection, symbol: str, *, account_label: str
     total_pnl = float(row["total_pnl"])
     # Return the magnitude of losses; ignore profits (they don't reduce limits).
     return -total_pnl if total_pnl < 0 else 0.0
+
+
+def lot_size_within_budget(raw: float, *, volume_min: float, volume_max: float, volume_step: float) -> float:
+    """Return zero if the smallest supported order would exceed the risk budget."""
+    minimum = max(MIN_LOT, volume_min)
+    if minimum > min(MAX_LOT, volume_max) or (raw < minimum and not math.isclose(raw, minimum, rel_tol=1e-12)):
+        return 0.0
+    return _clamp_lot(raw, volume_min=volume_min, volume_max=volume_max, volume_step=volume_step)
 
 
 def _clamp_lot(

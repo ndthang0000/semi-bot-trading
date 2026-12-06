@@ -20,7 +20,7 @@ from .chart import build_chart_payload
 from .config import AppConfig
 from .context import MarketContext, detect_and_store_bias, detect_and_store_macro_trend, detect_and_store_regime
 from .db import account_is_retired, connect, init_db, default_price_zone_expiry, first_parseable_datetime
-from .line_reaction import SESSION_ENDED_BEFORE_EXECUTION
+from .line_reaction import SESSION_ENDED_BEFORE_EXECUTION, validate_line_market_stop
 from .mt5_client import MT5BrokerClient, MT5Credentials, MT5OrderRequest
 from .news_calendar import active_ftmo_news_window, active_news_blackout, news_calendar_is_fresh, should_notify_news
 from .price_action import detect_and_store_price_action_patterns
@@ -39,9 +39,6 @@ from .strategy.liquidity_sweep_reclaim_v1 import evaluate_live_liquidity_zones
 from .zones import CandleSlice, apply_and_store_zone_lifecycle, detect_and_store_support_resistance_zones, latest_atr
 
 logger = logging.getLogger(__name__)
-
-LINE_MARKET_DISTANCE_EPSILON = 1e-8
-
 
 @dataclass
 class LiveWorkerState:
@@ -3745,14 +3742,10 @@ def execute_candidate(
                 return
             if exec_order_type == "market":
                 quote_entry = client.current_price_for_side(broker_symbol, side)
-                actual_distance = (quote_entry-exec_stop) * (1 if side == "buy" else -1)
-                max_distance = float(signal["max_distance"])
-                if actual_distance <= 0 or actual_distance > max_distance + LINE_MARKET_DISTANCE_EPSILON:
-                    raise ValueError(
-                        "Line market moved outside validated SL geometry "
-                        f"(quote={quote_entry:.5f}, stop={exec_stop:.5f}, "
-                        f"distance={actual_distance:.10f}, max={max_distance:.10f})"
-                    )
+                validate_line_market_stop(
+                    quote_entry, exec_stop, 1 if side == "buy" else -1,
+                    float(signal["max_distance"]), float(candidate["metadata"]["line_config"]["min_stop_price"]),
+                )
         if candidate.get("playbook") == "line_reaction_v1" and exec_order_type == "market":
             if env.max_spread_price > 0 and client.get_current_spread(broker_symbol) > env.max_spread_price:
                 raise ValueError("Line Reaction market spread exceeds MAX_SPREAD_PRICE")

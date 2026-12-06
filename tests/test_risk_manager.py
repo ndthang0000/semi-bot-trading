@@ -119,6 +119,15 @@ class PersonalDailyLossOverrideTest(unittest.TestCase):
             account_label="Exness Personal",
         )
 
+    def test_rejects_personal_trade_when_minimum_lot_exceeds_daily_budget(self) -> None:
+        self._client.get_account_info.return_value = {"balance": 200.0, "equity": 200.0}
+        result = self._assess(1.0)
+
+        self.assertFalse(result.allowed)
+        self.assertEqual(2.0, result.risk_amount)
+        self.assertEqual(0.0, result.lot_size)
+        self.assertIn("broker minimum", result.reason)
+
     def test_profile_default_caps_ten_percent_trade_at_six_percent_daily_limit(self) -> None:
         result = self._assess(None)
 

@@ -221,6 +221,20 @@ def _entry_discount_plan(cfg: LineConfig, signal: dict, direction: str) -> dict:
     }
 
 
+LINE_MARKET_DISTANCE_EPSILON = 1e-8
+
+
+def validate_line_market_stop(quote: float, stop: float, sign: int, max_distance: float, min_stop_price: float) -> None:
+    """Recheck quote drift against the same floor and cap used while pricing."""
+    allowed = max(max_distance, min_stop_price)
+    actual = (quote - stop) * sign
+    if not math.isfinite(actual) or actual <= 0 or actual > allowed + LINE_MARKET_DISTANCE_EPSILON:
+        raise ValueError(
+            "Line market moved outside validated SL geometry "
+            f"(quote={quote:.5f}, stop={stop:.5f}, distance={actual:.10f}, max={allowed:.10f})"
+        )
+
+
 def price_line(line, signal, broker_price, wave_metrics=None):
     cfg = LineConfig.model_validate(line["config"])
     sign = 1 if line["direction"] == "long" else -1

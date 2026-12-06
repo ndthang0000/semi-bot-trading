@@ -538,7 +538,7 @@ class TestLineIntegration(unittest.TestCase):
         self.conn.execute("""INSERT INTO line_reaction_plans
             (id,symbol,account_label,direction,price,status,config_json,armed_at,expires_at,created_at,updated_at,signal_json)
             VALUES (?,'XAUUSD','Test','long',2998,'executing',?,?,?,?,?,?)""",
-            (identifier,LineConfig().model_dump_json(),(now-timedelta(hours=1)).isoformat(),
+            (identifier,LineConfig(trade_sessions=list(SESSION_NAMES)).model_dump_json(),(now-timedelta(hours=1)).isoformat(),
              (now+timedelta(hours=1)).isoformat(),now.isoformat(),now.isoformat(),json.dumps(signal)))
         self.conn.commit()
         return now
@@ -672,7 +672,9 @@ class TestLineIntegration(unittest.TestCase):
         now = self._seed_triggered()
         signal = json.loads(self.conn.execute("SELECT signal_json FROM line_reaction_plans").fetchone()[0])
         signal["structural_stop"] = 2950
-        config_json = LineConfig(limit_offset=5).model_dump_json()
+        config_json = LineConfig(
+            limit_offset=5, trade_sessions=["asian", "london", "london_ny", "new_york", "off_hours"],
+        ).model_dump_json()
         self.conn.execute(
             "UPDATE line_reaction_plans SET signal_json=?,config_json=?",
             (json.dumps(signal), config_json),
@@ -773,6 +775,27 @@ class TestLineIntegration(unittest.TestCase):
         request = self.conn.execute("SELECT status,failure_reason FROM execution_requests").fetchone()
         self.assertEqual("sent", request["status"])
         self.assertIsNone(request["failure_reason"])
+
+    def test_market_cap_respects_stop_floor_when_quote_does_not_move(self):
+        from semi_bot_trading.line_reaction_api import row_api
+        from semi_bot_trading.live_worker import build_execution_pricing_plan, execute_candidate
+        from tests.test_live_worker import _fake_client, _make_env
+
+        now = self._seed_triggered()
+        line = row_api(self.conn.execute("SELECT * FROM line_reaction_plans").fetchone())
+        line["signal"]["max_distance"] = 6.0
+        levels = price_line(line, line["signal"], 3000)
+        candidate = {"id": line["id"], "direction": "long", "playbook": "line_reaction_v1", **levels}
+        broker = _fake_client(current_price=3000)
+        pricing = build_execution_pricing_plan(broker, "XAUUSDm", candidate, 2)
+        self.assertEqual(pricing.stop_loss, 2992)
+
+        with patch("semi_bot_trading.live_worker.selected_session_end", return_value=now + timedelta(hours=1)):
+            execute_candidate(self.conn, self.config, _make_env(), broker, candidate, "XAUUSDm",
+                              lot_size=0.46, pricing_plan=pricing)
+
+        broker.place_market_order.assert_called_once()
+        self.assertEqual("sent", self.conn.execute("SELECT status FROM execution_requests").fetchone()[0])
 
     def test_market_cap_still_rejects_real_price_move(self):
         from semi_bot_trading.live_worker import build_execution_pricing_plan, execute_candidate
