@@ -1,7 +1,22 @@
 # Line Reaction V1
 
-Human-authored horizontal price segment, account scoped, independent of price zones.
-Use Add Entity -> Add line buy / Add line sell. Click the first point, move
+Line Reaction turns an XAUUSD price level into an account-scoped plan. The MT5
+worker waits for a closed M15 candle that touches the level, closes on the
+reclaim side and meets the Line's recovery threshold.
+
+| Workflow | Line source | Where to inspect it |
+|---|---|---|
+| Dashboard trading | Draw a level, configure it and Arm it | Line Prices and Trade History |
+| Offline research | Generate Lines from confirmed H1 swings | HTML report, trace and saved runs on DEV |
+| Codex review | Review Lines and market data from an API snapshot | Agent journal and Codex session |
+
+The scheduled Codex Demo task on LIVE is disabled. The MT5 worker can still
+act on previously Armed Lines. See [reviewing order outcomes](#reviewing-order-outcomes)
+and [backtesting on DEV](#backtesting-on-dev).
+
+## Draw and Arm a Line
+
+Use Add Entity → Add line buy / Add line sell. Click the first point, move
 horizontally left (temporary dashed segment), then click the endpoint to save Draft.
 The first point fixes price; endpoint time order is normalized. Esc cancels drawing.
 Before the first click, Add line buy/sell shows the same cyan horizontal price
@@ -48,15 +63,14 @@ Legacy lines without visual endpoints retain the original arm/expiry span. Draft
 zone/bias/macro/structure entry filters or London-NY restriction.
 Global switch: [strategy.playbooks.line_reaction_v1] enabled = true.
 
-## Temporary sole-playbook focus
+## Playbook scope
 
-Line Reaction V1 is currently the only enabled playbook. Zone Reaction V2,
-SR Breakout V1, Liquidity Sweep V1, Manual AI V1 and H1 Impulse Retest V1 are
-paused through their `enabled = false` switches in `config/trading.toml`. The
-dashboard normalizes saved playbook selections back to Line Reaction V1 and
-shows the paused playbooks as disabled, so an older browser selection cannot
-silently reactivate them. Existing filled positions keep their normal management;
-unfilled Manual AI/H1 Impulse plans follow the verified cancellation lifecycle.
+Line Reaction V1 is enabled in `config/trading.toml`. Zone Reaction V2,
+SR Breakout V1, Liquidity Sweep Reclaim V1, Manual AI V1 and H1 Impulse Retest V1
+are disabled there. The dashboard defaults to Line Reaction and also exposes
+Quick Order as a separate workflow. The Exness USD Demo worker focuses its
+automated strategy execution on Line Reaction. Filled positions continue to use
+their applicable management rules.
 
 ## Trigger
 
@@ -86,7 +100,8 @@ Shared close_extreme_recovery_metrics compares close-low (long) or high-close
 (short) to the exact preceding 20 candle bodies. The default ratio is 2.0 and
 the trader-configurable range is 1.0–10.0;
 configurable period. If BOTH directions pass the threshold, reject the candle,
-including equality. Missing/zero baseline, missing ATR, doji and stale signals fail closed.
+including equality. A missing or zero body baseline blocks Average Body recovery.
+Missing ATR, doji and stale signals block eligibility in all recovery modes.
 
 Each Line stores its own multi-select `trade_sessions`. New Lines default to Asian
 00:00–07:00, London 07:00–12:00, London–NY 12:00–17:00 and New York 17:00–21:00.
@@ -103,11 +118,11 @@ is the source used by the Line Detail UI for names and UTC times.
 
 ATR period 14, M15/H1 closed data snapshotted at trigger.
 Structural SL = low - 0.1 ATR M15 (long), high + 0.1 ATR M15 (short).
-Manual offset defaults to zero. With recovery below 3x and manual offset zero,
-enter market. A positive manual offset always requests a limit and represents
-the minimum discount from the frozen trigger close.
+In either Price mode, `Dis = 0` requests Market and a positive value requests
+Limit. In Average Body mode, a zero effective discount requests Market. A
+positive manual discount sets the minimum distance from the frozen trigger close.
 
-Recovery >=3x always enables automatic discounting. Recovery size is close-low
+Only Average Body mode enables automatic discounting from 3× recovery. Recovery size is close-low
 for long and high-close for short. Retracement starts at 20% for 3x, increases
 10 percentage points per additional recovery ratio, and is capped at 45%.
 Automatic offset is recovery size multiplied by that retracement, with no ATR
@@ -130,10 +145,14 @@ Invalid-side limit, crossed structural stop or nonpositive risk: no order.
 Reprice before sizing with this formula; don't use generic adverse-drift SL shifts.
 The frozen trade metadata records manual, automatic and effective offsets,
 recovery ratio/size and the retracement fraction for later analysis.
-Recheck the selected session, spread and market SL cap immediately before sending.
-Actual fills can still slip.
+The worker rechecks the selected session, spread and Market stop geometry
+before sending. The DEV guard honors the configured stop floor when it exceeds
+the ATR cap and still rejects excess quote drift. LIVE at commit `1f1bca8` can
+reject that case with `Line market moved outside validated SL geometry`.
+Actual fills can slip.
 
-TTL = min(line expiry, signal close + pending TTL, default 60 minutes).
+A pending Limit expires at the earliest of Line expiry, the signal close plus
+pending TTL (default 60 minutes), or the end of its contiguous selected session.
 Unsent signals waiting for spread/news/risk gates expire after 15 minutes.
 Pending orders already sent retain their TTL.
 MAX_SPREAD_PRICE is checked by the executor and again immediately before market send.
@@ -144,11 +163,17 @@ created.
 
 ## TP, partial and risk
 
-Fixed RR: 1.5, 2, 2.5 or 3. Wave Safe/Base reuse H1 Impulse calculations on confirmed H1
+Fixed RR options are 1.5R, 2R, 2.5R and 3R. New dashboard Lines default to 2R.
+The DEV backtest profile defaults to 2.5R. Wave Safe/Base reuse H1 Impulse
+calculations on confirmed H1
 structure available at signal close. Require >=3 same-direction completed legs.
 Explicit wave mode with missing evidence or target below 2R blocks entry.
 Wave reward is capped at the selected 1.5/2/2.5/3R. Wave evidence is frozen at trigger.
-Risk: approved-plan policy, 0.75% fund / configured account risk for personal, sized from final geometry.
+The worker sizes risk from final entry and SL using the personal account
+configuration or 0.75% for supported prop profiles. The current Exness USD Demo
+setup has 1% risk per trade, a 5% realized daily loss limit and a four-order
+daily limit. The personal risk budget is reduced when the remaining daily
+allowance is smaller.
 Partial defaults OFF, with trigger R = 1 and close fraction = 0 for new Lines;
 optional partial/BE is locked per-line metadata. A selected
 fraction of zero is the break-even-only mode: at the configured R trigger the
@@ -171,7 +196,9 @@ SQLite unique partial index on account_label for executing/pending/open/cancel_r
 reconciliation_required serializes Line Reaction exposure per account across
 symbols/worker processes.
 Intent existence is rechecked inside BEGIN IMMEDIATE before persistence.
-Multiple armed lines may wait. A trigger reserves every available member of the
+Multiple Armed Lines may wait. The worker processes its account's rows by
+creation time and then ID. Retired accounts are excluded from the claim.
+A trigger reserves every available member of the
 same logical Line group in one transaction, so selected accounts execute the same
 frozen signal and Line config. If any selected account is already reserved by an
 executing, pending, open, cancel-requested or reconciliation-required Line, the
@@ -203,8 +230,132 @@ FTMO and Exness executions from the same logical Line expose the shared
 `client_group_id` as their review `execution_group_id`. Review Queue therefore
 shows one setup, prefers FTMO as its representative, and one FTMO review completes
 the setup while retaining separate per-account execution and P&L details.
-This version supports live execution and pure evaluator tests. Historical backtest
-engine does not simulate human-created line histories. Replay hides live creation.
+Replay hides live Line creation.
+
+## Reviewing order outcomes
+
+| Line state | What to check |
+|---|---|
+| Armed | Verify account execution, expiry and session. Open the closed M15 candle and check touch, body direction, reclaim and both recovery distances. |
+| Executing | The worker reserved a signal. Check Line Detail and execution events for spread, risk, geometry or session blocks. An unsent signal can expire after 15 minutes. |
+| Pending | Verify the MT5 order ticket, Limit price and effective expiry. Cancelling the Line requests cancellation of a confirmed pending order. |
+| Open | The worker continues management of the filled trade. Line expiry does not flatten a position. |
+| Reconciliation required | Compare the persisted execution request with MT5. The account slot stays reserved while the worker reconciles broker state. |
+
+## Backtesting on DEV
+
+The `line-reaction` engine uses the production trigger and pricing functions
+with a simulated USD account. The current profile uses `h1-fibonacci` on
+confirmed H1 ZigZag legs larger than `min_wave_size`. An up leg creates
+LONG Lines at retracement 0.5 and 0.618. A down leg creates SHORT Lines at
+those levels. Both use `end − (end − start) × ratio` and are eligible from the
+end swing's confirmation. Each Fib Line uses the wave start for breakout
+invalidation. The two levels on the same wave can coexist. Use
+`--line-source h1-swing` to create SHORT at swing high minus `price_offset`
+or LONG at swing low plus `price_offset`. Edit
+[the TOML profile](../config/line-reaction-backtest.toml) for offset, expiry,
+recovery, SL, TP, spread and slippage. Use `--line-config` for a separate
+profile. Explicit CLI flags override their corresponding TOML fields.
+
+- The H1 swing window comes from `config/trading.toml` (currently four bars
+  on each side). A Line is armed only after the rightmost H1 bar closes.
+  The M15 candle closing at the same timestamp cannot trigger that Line.
+- The Fibonacci source uses ZigZag extremes. The swing source uses the same
+  filter when `require_stronger_same_side` is enabled. A lower or equal high after a confirmed high,
+  or a higher or equal low after a confirmed low, produces no Line until an
+  opposite swing resets the comparison. A more extreme pivot is eligible from
+  its own confirmation. Previously armed Lines keep their normal lifecycle.
+  The trace records filtered pivots as `line_swing_skipped`.
+- The profile uses M15 execution, 2.5R and Market entry. The maximum
+  Line age comes from `expiry_hours`. A positive `limit_offset` simulates Limit. A run starts flat and
+  generates its own Lines from swings. Previously saved chart Lines are
+  outside this simulation.
+- Expiry is the maximum Line lifetime. The adverse side is below the source
+  swing low for LONG and above the source swing high for SHORT. The engine
+  invalidates a Line if a closed H1 bar reaches `breakout_atr × ATR(14) H1`
+  on that side (default 1 ATR), or if `breakout_closes` consecutive H1 bars
+  close on that side after Arm (default 2). A time gap or a close that returns
+  to the swing boundary breaks the sequence. Each rule can be disabled
+  independently with zero. This invalidates Armed Lines, unsent signals and
+  unfilled Limits. Filled trades keep their original SL/TP. H1 invalidation
+  takes priority over the M15 trigger at the same close.
+- If a new same-direction Line is within `overlap_atr × ATR(14) H1` of an
+  existing working Line, the current Line keeps its expiry and the engine
+  skips the new one. The default is 0.35 ATR. Opposite directions can
+  coexist. Set either multiplier to zero to disable the corresponding rule.
+  Both events appear in the trace as `line_invalidated_breakout` and
+  `line_overlap_skipped`.
+- Spread is fixed unless an account is selected for observations. The
+  simulator uses a same-account observation no more than 60 seconds old
+  at the execution bar open and falls back to configured spread when
+  missing. Optional slippage uses a seeded adverse draw up to the
+  configured amount. Limit fills respect the limit price.
+- When the 16:50 New York overnight cutoff falls inside an M15 bar, the
+  simulator uses M1 candles through the cutoff when available. If any are
+  missing, it closes the position or cancels the pending order using the M15
+  open as an early approximation. The report counts those approximations
+  under `overnight_m15_open_fallbacks`.
+- The simulator skips entries when the minimum lot exceeds the remaining
+  risk budget and counts them under `entry_gate_min_lot_attempts`.
+- The simulator flags ambiguous same-bar outcomes and uses a conservative
+  fill/exit policy. Results exclude commission, swap, historical news,
+  latency, margin and broker rejects. Positions open at the end are
+  reported separately. The optional JSON trace records each Line's
+  lifecycle and the HTML reports the settings, counts, results and data limits.
+  See [the M15 command](14-terminal-commands.md#backtest-dòng-line-reaction-trên-dev).
+
+### Saved runs and Trade History
+
+Simulation reads DEV SQLite in read-only mode. With `--persist`, the CLI
+also saves the run to `backtest_runs` and simulated orders to `trade_orders`
+with `source = 'backtest'`. Repeating the same run reuses its ID and avoids
+duplicate orders. Different runs are saved alongside earlier ones. Omit
+`--persist` if you only want a report.
+
+Copy the **Backtest run ID** from PowerShell or the HTML. In **Chart → Trades**,
+select **All accounts** and paste the ID into **Search trade ID**. Click a
+trade to focus it on the chart. To keep the HTML reports side by side, use
+a separate `--html-output` name per profile. Reusing an output name overwrites
+that file. Saved runs remain in Trade History.
+
+### Manual Line Replay
+
+On DEV, open **Replay → Manual Line**, choose a start time in UTC, then use
+**+ LONG** or **+ SHORT** and click the chart at the desired price. Use
+**Next M15** to advance the simulation. The chart timeframe can change
+without advancing the simulation. Swing, EMA and the broker-session
+Volume Profile only use candles closed by the current M15 cutoff.
+Historical Volume Profile appears when the underlying M1 history is present.
+
+Choose an Armed Line to move it or extend its expiry. You can also cancel
+an Armed Line, an unsent signal or a pending Limit. A filled position
+continues under its simulated SL/TP. The operator may add a reason to
+each decision. Manual Lines skip the automatic Swing/Fibonacci overlap
+and breakout rules. Trigger, pricing, spread and risk use the Line
+Reaction engine and the profile loaded at the beginning of the session.
+
+The server records decisions after the displayed M15 close. During an
+active run, advancement is forward-only and a Line is eligible to
+trigger on a later candle. **Kết thúc và lưu** freezes the decisions and
+stores the simulated results as a backtest run. Use **Tải báo cáo HTML**
+to export all closed trades and the decision log. After finishing, use
+**Previous M15 / Next M15** to review without editing the session. Open
+positions at the last step are reported separately.
+
+### Line lifecycle in Replay
+
+In **Replay** with Line Reaction V1 enabled, select the saved run from the
+Line Reaction run selector. A run saved with this version and `--persist`
+includes its Line events, including Lines that expired or were invalidated
+without a fill. Rerun earlier simulations with `--persist` to save their
+events. Click a Line to see its Arm time, M15 trigger, submission, fill or
+cancellation and the linked trade. Use M15 to see the trigger one candle
+at a time.
+
+The selected run supplies both the Line layer and Replay trade list. Only
+events through the displayed candle's close are available. An open trade's
+final P&L and exit remain hidden until the exit is reached. Replay Line
+overlays are for review.
 
 ## Local MCP on DEV
 
@@ -292,8 +443,8 @@ missed candles are not backfilled, and a started run is not automatically
 retried after interruption. The Codex session is persistent. Reopen it with
 `codex resume <thread_id>` under the same Codex profile.
 
-The runner only reads the trading API. It offers proposals for human review.
-It starts manually and has no scheduled Windows task.
+In this DEV workflow, the manually started runner reads the trading API and
+returns proposals for review. The optional Demo arming mode is documented below.
 
 ### Demo account on the home deployment
 

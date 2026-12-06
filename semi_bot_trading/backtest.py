@@ -73,6 +73,7 @@ class BacktestResult:
     context_timeframe: str
     engine: str
     run_id: str | None = None
+    diagnostics: dict[str, Any] = field(default_factory=dict)
 
     def summary_by_playbook(self) -> list[dict[str, Any]]:
         grouped: dict[str, list[BacktestTrade]] = {}
@@ -971,6 +972,9 @@ def persist_backtest_result(
     result: BacktestResult,
     candle_limit: int,
     clear_previous: bool = False,
+    line_events: list[dict[str, Any]] | None = None,
+    *,
+    commit: bool = True,
 ) -> str:
     if clear_previous:
         clear_backtest_trades(conn, result.symbol)
@@ -1004,13 +1008,18 @@ def persist_backtest_result(
             result.engine,
             result.lookahead_guard,
             json.dumps(summary, sort_keys=True),
-            json.dumps({"source": "strategy_backtest_v1"}, sort_keys=True),
+            json.dumps({"source": "strategy_backtest_v1", **({"diagnostics": result.diagnostics}
+                                                              if result.diagnostics else {})}, sort_keys=True),
             now,
         ),
     )
     for index, trade in enumerate(result.trades, start=1):
         persist_backtest_trade(conn, run_id, result.symbol, trade, now, index)
-    conn.commit()
+    if line_events:
+        from .line_reaction_replay import save_backtest_line_events
+        save_backtest_line_events(conn, run_id, line_events)
+    if commit:
+        conn.commit()
     return run_id
 
 
@@ -1049,6 +1058,12 @@ def clear_backtest_trades(conn: Connection, symbol: str) -> None:
         conn.executemany("DELETE FROM trade_orders WHERE id = ?", [(order_id,) for order_id in order_ids])
     if idea_ids:
         conn.executemany("DELETE FROM trade_ideas WHERE id = ?", [(idea_id,) for idea_id in sorted(set(idea_ids))])
+    conn.execute(
+        "DELETE FROM backtest_line_events WHERE run_id IN (SELECT id FROM backtest_runs WHERE symbol = ?)",
+        (symbol,),
+    )
+    conn.execute("DELETE FROM manual_line_replays WHERE symbol = ? AND finished = 1", (symbol,))
+    conn.execute("DELETE FROM backtest_runs WHERE symbol = ?", (symbol,))
 
 
 def persist_backtest_trade(
@@ -1061,8 +1076,13 @@ def persist_backtest_trade(
 ) -> None:
     idea_id = f"backtest-idea-{run_id}-{sequence:05d}"
     order_id = f"backtest-order-{run_id}-{sequence:05d}"
-    quantity = 1.0
-    pnl = trade.pnl_r
+    if trade.playbook == "line_reaction_v1":
+        quantity = float(trade.metadata.get("quantity", 1.0))
+        pnl = float(trade.metadata.get("pnl", trade.pnl_r))
+        order_type = str(trade.metadata.get("order_type", "market"))
+        status = {"stop_loss": "stopped", "take_profit": "target_hit"}.get(trade.status, trade.status)
+    else:
+        quantity, pnl, order_type, status = 1.0, trade.pnl_r, "market", trade.status
     context_snapshot = {
         "source": "backtest",
         "backtest": True,
@@ -1109,7 +1129,7 @@ def persist_backtest_trade(
             stop_loss, take_profit_json, quantity, opened_at, closed_at,
             close_price, pnl, pnl_r, source, metadata_json, created_at
         )
-        VALUES (?, ?, ?, ?, 'market',
+        VALUES (?, ?, ?, ?, ?,
                 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'backtest', ?, ?)
         """,
         (
@@ -1117,7 +1137,8 @@ def persist_backtest_trade(
             idea_id,
             symbol,
             "buy" if trade.direction == "long" else "sell",
-            trade.status,
+            order_type,
+            status,
             trade.entry_price,
             trade.stop_loss,
             json.dumps([trade.take_profit]),

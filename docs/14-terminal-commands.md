@@ -354,6 +354,48 @@ python -m semi_bot_trading.cli backtest-report \
   --slippage 0.10
 ```
 
+## Backtest dòng Line Reaction trên DEV
+
+Dùng engine riêng trong lệnh báo cáo hiện có. Engine đọc SQLite ở chế độ chỉ
+đọc trong pha mô phỏng. Báo cáo HTML và trace JSON được ghi theo đường dẫn
+được truyền vào. Thêm `--persist` để lưu lượt chạy và lệnh giả lập vào DEV.
+Trong chart, mở **Trades → All accounts** và dán **Backtest run ID** vào
+ô **Search trade ID**. Lượt giống nhau dùng lại ID. Lượt khác được lưu cùng
+lịch sử cũ. Dùng tên file HTML riêng để giữ từng báo cáo.
+
+Sửa `config/line-reaction-backtest.toml` để đổi `price_offset`, `expiry_hours`,
+TP, recovery và chi phí mô phỏng. Engine đọc file này mặc định. Dùng
+`--line-config` để chọn profile khác. Tham số CLI ghi đè giá trị trong TOML.
+
+```powershell
+.\.venv\Scripts\python.exe -m semi_bot_trading.cli backtest-report `
+  --engine line-reaction --db var/trading.sqlite3 `
+  --limit 100000 --persist `
+  --html-output var/reports/line-reaction-swing-h1-m15.html `
+  --line-trace-output var/reports/line-reaction-swing-h1-m15-trace.json
+```
+
+- Profile M15 mặc định tạo Line Fibonacci 0.5 và 0.618 trên sóng ZigZag H1
+  lớn hơn 120 giá. Sóng tăng tạo LONG, sóng giảm tạo SHORT. Dùng
+  `--line-source h1-swing` để so sánh với cách đặt Line ngay swing.
+  Đơn vị là giá XAUUSD. Chỉ Arm khi
+  nến H1 bên phải cuối cùng đóng. Profile dùng Session Price, TP 2.5R và
+  giới hạn tuổi Line theo `expiry_hours` trong TOML. Xem [các quy tắc của playbook](24-line-reaction-v1.md).
+- `--line-limit-offset` mặc định 0 (Market). Giá trị dương dùng Limit với
+  pending TTL mặc định 60 phút và chốt expiry theo phiên. Mỗi run là một tài
+  khoản mô phỏng USD, bắt đầu không có Line hay vị thế.
+- `--slippage 0` tắt trượt giá. Giá trị dương là mức trượt bất lợi tối đa
+  theo đơn vị giá. Engine chỉ dùng spread quan sát còn tươi ở đầu mỗi nến
+  execution. `--spread` là spread cố định hoặc fallback. Giá nến mặc định là
+  bid theo mô hình MT5 và có thể đổi bằng `--line-ohlc-basis mid`.
+- Execution mặc định là M15. Dùng `--line-execution-timeframe M1` khi cần
+  kiểm tra bằng dữ liệu chi tiết hơn. Báo cáo ghi độ phủ và số nến dùng
+  spread dự phòng. Các tình huống chưa rõ thứ tự trong nến
+  được đánh dấu trong trace. Vị thế đang mở cuối kỳ được báo riêng.
+- Kết quả mô phỏng chưa bao gồm commission, swap, lịch tin lịch sử, latency,
+  margin và broker reject. Hãy chạy phần kiểm định sau theo thời gian với
+  cùng bộ tham số trước khi đánh giá edge.
+
 Backtest giới hạn thời gian giữ lệnh:
 
 ```bash

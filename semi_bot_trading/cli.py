@@ -5,6 +5,11 @@ import json
 import platform
 import subprocess
 import sys
+import sqlite3
+import tomllib
+from contextlib import closing
+from dataclasses import replace
+from hashlib import sha256
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -71,7 +76,7 @@ def write_html_report(path: Path | None, html: str) -> None:
     if output_path is None:
         return
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(html)
+    output_path.write_text(html, encoding="utf-8")
     print(f"HTML report: {output_path}")
 
 
@@ -857,6 +862,9 @@ def cmd_backtest_strategies(args: argparse.Namespace) -> None:
 
 
 def cmd_backtest_report(args: argparse.Namespace) -> None:
+    if args.engine == "line-reaction":
+        cmd_line_reaction_backtest(args)
+        return
     config = load_config(args.config)
     symbol = args.symbol or config.symbol
     db_path = args.db or config.database
@@ -891,6 +899,83 @@ def cmd_backtest_report(args: argparse.Namespace) -> None:
     if run_id:
         print(f"Persisted backtest run: {run_id}")
     write_html_report(args.html_output, render_backtest_html(result, max_rows=args.max_rows))
+
+
+def cmd_line_reaction_backtest(args: argparse.Namespace) -> None:
+    from .line_reaction import PLAYBOOK, LineConfig
+    from .line_reaction_backtest import (
+        FibonacciLineSettings, SimulationOptions, SwingLineSettings, run_line_reaction_backtest,
+    )
+
+    allowed = parse_playbooks_arg(args.playbook)
+    if allowed and allowed != {PLAYBOOK}:
+        raise SystemExit("The line-reaction engine only supports line_reaction_v1")
+    if (args.clear_backtest_trades or args.include_human_zones or args.zone_type
+            or args.no_auto_accept or args.max_hold_candles is not None or args.warmup_candles is not None):
+        raise SystemExit("Line Reaction uses its own automatic arm, warm-up and hold rules; previous runs are preserved")
+    config = load_config(args.config)
+    db = Path(args.db or config.database).resolve()
+
+    def timestamp(value: str | None) -> str | None:
+        if value is None:
+            return None
+        parsed = datetime.fromisoformat(value)
+        return (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).astimezone(UTC).isoformat()
+    try:
+        settings_path = args.line_config.resolve()
+        with settings_path.open("rb") as source:
+            values = tomllib.load(source)
+        unknown_sections = values.keys() - {"line_source", "swing", "fibonacci", "line", "execution"}
+        if unknown_sections:
+            raise ValueError(f"Unknown Line Reaction config sections: {', '.join(sorted(unknown_sections))}")
+        line_source = args.line_source or values.get("line_source", "h1-swing")
+        swing_settings = SwingLineSettings.model_validate(values.get("swing", {}))
+        fibonacci_settings = FibonacciLineSettings.model_validate(values.get("fibonacci", {}))
+        execution_settings = {
+            "spread": config.backtest.spread, "execution_timeframe": "M15", **values.get("execution", {}),
+        }
+        cli_overrides = {
+            "spread": args.spread, "slippage": args.slippage, "seed": args.line_seed,
+            "spread_account": args.line_spread_account, "execution_timeframe": args.line_execution_timeframe,
+            "ohlc_basis": args.line_ohlc_basis, "initial_balance": args.line_initial_balance,
+        }
+        execution_settings.update({key: value for key, value in cli_overrides.items() if value is not None})
+        options = SimulationOptions(**execution_settings)
+        line_values = {"recovery_mode": "session_price", "risk_reward": 2.5, **values.get("line", {})}
+        if args.line_limit_offset is not None:
+            line_values["limit_offset"] = args.line_limit_offset
+        line_config = LineConfig.model_validate(line_values)
+        destinations = [path.resolve() for path in (args.html_output, args.line_trace_output) if path is not None]
+        if {db, settings_path}.intersection(destinations) or len(set(destinations)) != len(destinations):
+            raise ValueError("Report and trace paths must be distinct from the inputs and from each other")
+        with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
+            conn.row_factory = sqlite3.Row
+            conn.execute("BEGIN")
+            result, events = run_line_reaction_backtest(
+                conn, config, args.symbol or config.symbol, args.limit, options, line_config,
+                start=timestamp(args.line_start), end=timestamp(args.line_end), line_source=line_source,
+                swing_settings=swing_settings, fibonacci_settings=fibonacci_settings,
+            )
+        if args.persist:
+            report_key = json.dumps([result.symbol, result.diagnostics, events], sort_keys=True, separators=(",", ":"))
+            run_id = f"line-reaction-{options.execution_timeframe.lower()}-{sha256(report_key.encode()).hexdigest()[:16]}"
+            from .line_reaction_replay import save_backtest_line_events
+            with closing(connect(db)) as conn, conn:
+                init_db(conn)
+                conn.execute("BEGIN IMMEDIATE")
+                if conn.execute("SELECT 1 FROM backtest_runs WHERE id=?", (run_id,)).fetchone() is None:
+                    persist_backtest_result(conn, replace(result, run_id=run_id), candle_limit=args.limit,
+                                            line_events=events)
+                else:
+                    save_backtest_line_events(conn, run_id, events)
+            result = replace(result, run_id=run_id)
+    except (OSError, TypeError, ValueError, sqlite3.Error) as exc:
+        raise SystemExit(str(exc)) from exc
+    print(render_backtest_report(result, max_rows=args.max_rows))
+    write_html_report(args.html_output, render_backtest_html(result, max_rows=args.max_rows))
+    if args.line_trace_output is not None:
+        args.line_trace_output.parent.mkdir(parents=True, exist_ok=True)
+        args.line_trace_output.write_text(json.dumps(events, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def cmd_research_events(args: argparse.Namespace) -> None:
@@ -1316,7 +1401,20 @@ def build_parser() -> argparse.ArgumentParser:
     report_parser.add_argument("--max-hold-candles", type=int)
     report_parser.add_argument("--warmup-candles", type=int)
     report_parser.add_argument("--no-auto-accept", action="store_true")
-    report_parser.add_argument("--engine", choices=["incremental", "replay"], default="incremental")
+    report_parser.add_argument("--engine", choices=["incremental", "replay", "line-reaction"], default="incremental")
+    report_parser.add_argument("--line-source", choices=["h1-swing", "h1-fibonacci"],
+                               help="Override the Line source defined in the TOML profile")
+    report_parser.add_argument("--line-start", help="First UTC boundary for Line Reaction (exclusive)")
+    report_parser.add_argument("--line-end", help="Last UTC boundary for Line Reaction (inclusive)")
+    report_parser.add_argument("--line-config", type=Path, default=Path("config/line-reaction-backtest.toml"),
+                               help="TOML profile for the line-reaction engine")
+    report_parser.add_argument("--line-execution-timeframe", choices=["M1", "M15"])
+    report_parser.add_argument("--line-ohlc-basis", choices=["bid", "mid"])
+    report_parser.add_argument("--line-spread-account", help="Use fresh historical spreads for this account")
+    report_parser.add_argument("--line-seed", type=int)
+    report_parser.add_argument("--line-limit-offset", type=float)
+    report_parser.add_argument("--line-initial-balance", type=float)
+    report_parser.add_argument("--line-trace-output", type=Path, help="Write Line lifecycle event trace as JSON")
     report_parser.add_argument(
         "--playbook",
         action="append",

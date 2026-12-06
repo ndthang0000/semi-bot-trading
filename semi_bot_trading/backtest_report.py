@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from html import escape
+import json
 from typing import Any
 
 from .backtest import BacktestResult, BacktestTrade
@@ -30,23 +31,30 @@ def render_backtest_report(result: BacktestResult, max_rows: int = 20) -> str:
         f"Backtest report {result.symbol} {result.strategy_timeframe}: "
         f"{len(result.trades)} trades, {result.evaluated_candles}/{result.timeline_count} candles evaluated"
     )
-    lines.append(f"Costs: spread={result.spread:.2f}, slippage={result.slippage:.2f}, max_hold={result.max_hold_candles}")
+    if result.engine == "line-reaction":
+        lines.append(f"Costs: fallback spread={result.spread:.2f}, max adverse slippage={result.slippage:.2f}")
+    else:
+        lines.append(f"Costs: spread={result.spread:.2f}, slippage={result.slippage:.2f}, max_hold={result.max_hold_candles}")
     lines.append(f"Engine: {result.engine}")
+    if result.run_id:
+        lines.append(f"Backtest run ID: {result.run_id}")
     lines.append(f"Lookahead guard: {result.lookahead_guard}")
     lines.append("")
+    if result.diagnostics:
+        lines.extend(("Simulation diagnostics", json.dumps(result.diagnostics, indent=2), ""))
 
     if not result.trades:
         lines.append("No trades to report.")
         return "\n".join(lines)
 
-    for title, dimension in report_sections():
+    for title, dimension in report_sections(result.engine):
         rows = summarize(result.trades, dimension)
         append_section(lines, title, rows, max_rows=max_rows)
     return "\n".join(lines)
 
 
 def render_backtest_html(result: BacktestResult, max_rows: int = 20) -> str:
-    sections = [(title, summarize(result.trades, dimension)) for title, dimension in report_sections()]
+    sections = [(title, summarize(result.trades, dimension)) for title, dimension in report_sections(result.engine)]
     wins = [trade for trade in result.trades if trade.pnl_r > 0]
     losses = [trade for trade in result.trades if trade.pnl_r <= 0]
     total_r = sum(trade.pnl_r for trade in result.trades)
@@ -161,6 +169,8 @@ def render_backtest_html(result: BacktestResult, max_rows: int = 20) -> str:
   <header>
     <h1>{escape(result.symbol)} {escape(result.strategy_timeframe)} Backtest Report</h1>
     <div class="subtitle">{len(result.trades)} trades · {result.evaluated_candles}/{result.timeline_count} candles · engine {escape(result.engine)}</div>
+    {f'<div class="subtitle">Backtest run ID {escape(result.run_id)}</div>' if result.run_id else ""}
+    {f"<details><summary>Simulation diagnostics</summary><pre>{escape(json.dumps(result.diagnostics, indent=2))}</pre></details>" if result.diagnostics else ""}
   </header>
   <main>
     <section class="grid kpis">
@@ -186,6 +196,7 @@ def render_backtest_html(result: BacktestResult, max_rows: int = 20) -> str:
     <section class="grid section-grid">
       {"".join(rows_card(title, rows, max_rows=max_rows) for title, rows in sections)}
     </section>
+    {manual_replay_details(result)}
   </main>
 </body>
 </html>
@@ -219,13 +230,18 @@ def summarize(trades: list[BacktestTrade], dimension: DimensionFunc) -> list[Rep
     return sorted(rows, key=lambda row: (row.total_r, row.trades), reverse=True)
 
 
-def report_sections() -> list[tuple[str, DimensionFunc]]:
-    return [
+def report_sections(engine: str = "incremental") -> list[tuple[str, DimensionFunc]]:
+    sections = [
         ("By playbook", lambda trade: trade.playbook),
         ("By direction", lambda trade: trade.direction),
         ("By exit status", lambda trade: trade.status),
         ("By session", signal_session),
         ("By hour (UTC)", signal_hour),
+    ]
+    if engine == "line-reaction":
+        return [*sections, ("By signal year", signal_year)]
+    return [
+        *sections,
         ("By H1 bias", lambda trade: metadata_value(trade, "h1_bias")),
         ("By H1 regime", lambda trade: metadata_value(trade, "h1_regime")),
         ("By regime overlays", lambda trade: list_value(trade, "overlays")),
@@ -408,7 +424,7 @@ def rows_card(title: str, rows: list[ReportRow], max_rows: int) -> str:
     if not rows:
         body = '<tr><td colspan="8" class="small">No rows</td></tr>'
     else:
-        max_trade_count = max(row.trades for row in rows[:max_rows]) or 1
+        max_trade_count = max((row.trades for row in rows[:max_rows]), default=1) or 1
         body = "".join(report_row_html(row, max_trade_count) for row in rows[:max_rows])
     return f"""
       <article class="card">
@@ -491,3 +507,24 @@ def trade_row_html(trade: BacktestTrade) -> str:
         <td class="{pnl_class}">{trade.pnl_r:+.2f}</td>
       </tr>
     """
+
+
+def manual_replay_details(result: BacktestResult) -> str:
+    decisions = result.diagnostics.get("manual_decisions")
+    if decisions is None:
+        return ""
+
+    def table(title, headers, rows):
+        heading = "".join(f"<th>{escape(label)}</th>" for label in headers)
+        body = "".join("<tr>" + "".join(f"<td>{escape(str(value))}</td>" for value in row) + "</tr>" for row in rows)
+        return f'<article class="card"><h2>{title}</h2><table><thead><tr>{heading}</tr></thead><tbody>{body}</tbody></table></article>'
+
+    return table(
+        "Line decisions", ("UTC", "Action", "Line ID", "Side", "Price", "Hours", "Reason"),
+        ((item.get("at", ""), item["kind"], item["line_id"], item.get("direction", ""),
+          item.get("price", ""), item.get("hours", ""), item.get("reason", "")) for item in decisions),
+    ) + table(
+        "All closed simulated trades", ("Line ID", "Side", "Entry UTC", "Exit UTC", "Entry", "SL", "TP", "Exit", "Status", "PnL R"),
+        ((trade.setup_id, trade.direction, trade.entry_time, trade.exit_time, trade.entry_price, trade.stop_loss,
+          trade.take_profit, trade.exit_price, trade.status, f"{trade.pnl_r:+.2f}") for trade in result.trades),
+    )

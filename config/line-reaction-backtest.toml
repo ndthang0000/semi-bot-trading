@@ -1,0 +1,52 @@
+# Backtest profile. Explicit CLI flags override these values.
+line_source = "h1-swing"
+
+[fibonacci]
+# Only confirmed H1 ZigZag legs strictly larger than this number of price units.
+min_wave_size = 120.0
+levels = [0.5]
+
+[swing]
+# Only used by h1-swing. SHORT = H1 swing high - offset; LONG = H1 swing low + offset.
+# XAUUSD price units (USD/oz).
+price_offset = -20.0
+# For h1-swing, skip weaker same-side pivots. h1-fibonacci always uses ZigZag extremes.
+require_stronger_same_side = true
+expiry_hours = 24
+# Invalidate when a closed H1 candle crosses the source swing by this multiple
+# of H1 ATR(14). Zero disables the distance rule.
+breakout_atr = 2
+# Invalidate after this many consecutive H1 closes beyond the source swing.
+# A gap or a close at/back inside the swing breaks the sequence. Zero disables this rule.
+breakout_closes = 2
+# Keep the earlier same-direction Line within this H1 ATR distance.
+# Zero disables overlap filtering. Opposite directions can coexist.
+overlap_atr = 0.35
+
+[line]
+risk_reward = 2.5
+recovery_mode = "session_price"
+stop_buffer_atr = 0.1
+max_stop_h1_atr = 1.0
+min_stop_price = 8.0
+limit_offset = 0.0 # Market; use a positive price offset for Limit.
+limit_ttl_minutes = 60
+trade_sessions = ["asian", "london", "london_ny", "new_york"]
+
+[line.recovery_price_by_session]
+asian = 8.0
+london = 7.0
+london_ny = 12.0
+new_york = 10.0
+
+[execution]
+execution_timeframe = "M15"
+ohlc_basis = "bid"
+spread = 0.30
+slippage = 0.0 # Maximum adverse price movement per fill when enabled.
+seed = 0
+max_spread = 2.0
+initial_balance = 10000.0
+risk_pct = 1.0
+daily_loss_pct = 5.0
+max_trades_per_day = 4

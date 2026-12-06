@@ -427,6 +427,32 @@ CREATE TABLE IF NOT EXISTS backtest_runs (
 CREATE INDEX IF NOT EXISTS idx_backtest_runs_lookup
 ON backtest_runs(symbol, created_at);
 
+CREATE TABLE IF NOT EXISTS backtest_line_events (
+    run_id TEXT NOT NULL REFERENCES backtest_runs(id) ON DELETE CASCADE,
+    sequence INTEGER NOT NULL,
+    event_at TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY (run_id, sequence)
+);
+
+CREATE INDEX IF NOT EXISTS idx_backtest_line_events_time
+ON backtest_line_events(run_id, event_at);
+
+CREATE TABLE IF NOT EXISTS manual_line_replays (
+    id TEXT PRIMARY KEY,
+    owner TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    cursor_at TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 0,
+    profile_json TEXT NOT NULL,
+    actions_json TEXT NOT NULL DEFAULT '[]',
+    run_id TEXT REFERENCES backtest_runs(id) ON DELETE SET NULL,
+    finished INTEGER NOT NULL DEFAULT 0,
+    report_html TEXT,
+    final_snapshot_json TEXT
+);
+
 CREATE TABLE IF NOT EXISTS auth_refresh_tokens (
     id TEXT PRIMARY KEY,
     username TEXT NOT NULL,
