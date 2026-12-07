@@ -22,6 +22,7 @@ type TopBarProps = {
   priceChangePercent?: number | null;
   onOpenInspector: () => void;
   onRefresh: () => void;
+  onPracticeStart?: () => void;
   newsData?: NewsResponse | null;
   candleWindow: CandleWindow;
   onCandleWindowChange: (change: Partial<CandleWindow>, replace?: boolean) => void;
@@ -31,7 +32,7 @@ type MobilePanel = "layers" | "draw" | "more" | null;
 
 const MANUAL_AI_V1_ENABLED = false;
 
-export function TopBar({ accountLabels = [], currentPrice, isFetching, mode, onOpenInspector, onRefresh, priceChangePercent, newsData,
+export function TopBar({ accountLabels = [], currentPrice, isFetching, mode, onOpenInspector, onRefresh, onPracticeStart, priceChangePercent, newsData,
   candleWindow, onCandleWindowChange }: TopBarProps) {
   const { timeframe, limit, startIndex, at } = candleWindow;
   const chartQuery = writeCandleWindow(window.location.search, candleWindow);
@@ -224,6 +225,8 @@ export function TopBar({ accountLabels = [], currentPrice, isFetching, mode, onO
           >
             Replay
           </a>
+          {onPracticeStart ? <button type="button" onClick={onPracticeStart}
+            className="rounded px-3 py-1.5 text-slate-400 transition hover:text-slate-100">Practice</button> : null}
         </nav>
         <select
           className="h-9 rounded-md border border-ink-700 bg-ink-850 px-3 text-sm text-slate-100 outline-none"
@@ -317,6 +320,7 @@ export function TopBar({ accountLabels = [], currentPrice, isFetching, mode, onO
         newsData={newsData}
         onClose={() => setMobilePanel(null)}
         onRefresh={onRefresh}
+        onPracticeStart={onPracticeStart ? () => { setMobilePanel(null); onPracticeStart(); } : undefined}
         candleWindow={candleWindow}
         chartQuery={chartQuery}
         setLimit={setLimit}
@@ -632,6 +636,7 @@ function MobileMorePanel({
   newsData,
   onClose,
   onRefresh,
+  onPracticeStart,
   candleWindow,
   chartQuery,
   setLimit,
@@ -646,6 +651,7 @@ function MobileMorePanel({
   newsData?: NewsResponse | null;
   onClose: () => void;
   onRefresh: () => void;
+  onPracticeStart?: () => void;
   candleWindow: CandleWindow;
   chartQuery: string;
   setLimit: (value: number) => void;
@@ -669,6 +675,8 @@ function MobileMorePanel({
           Replay
         </a>
       </div>
+      {onPracticeStart ? <button type="button" onClick={onPracticeStart}
+        className="h-12 rounded-xl border border-ink-700 bg-ink-850 text-sm font-semibold text-cyan-100">Practice</button> : null}
 
       <section className="grid gap-2">
         <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Candle window</div>

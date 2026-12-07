@@ -1,0 +1,127 @@
+import type { Dispatch, SetStateAction } from "react";
+import type { LineSession } from "../../api/lineReaction";
+import type { LineConfig as Config } from "../../store/lineReactionStore";
+
+export const sessionRecoveryDefaults: Record<string, number> = {
+  asian: 8,
+  london: 7,
+  london_ny: 12,
+  new_york: 10,
+};
+
+type NumberFieldOptions = { step: string; min: number; max: number };
+const numberFields: Record<"recovery_ratio" | "body_period" | "stop_buffer_atr" | "max_stop_h1_atr" | "limit_offset" | "limit_ttl_minutes" | "partial_trigger_r" | "partial_fraction", NumberFieldOptions> = {
+  recovery_ratio: { step: "0.1", min: 1, max: 10 },
+  body_period: { step: "1", min: 5, max: 100 },
+  stop_buffer_atr: { step: "0.05", min: 0, max: 1 },
+  max_stop_h1_atr: { step: "0.01", min: 0.01, max: 1.2 },
+  limit_offset: { step: "0.5", min: 0, max: 50 },
+  limit_ttl_minutes: { step: "1", min: 5, max: 1440 },
+  partial_trigger_r: { step: "0.05", min: 0.5, max: 1.5 },
+  partial_fraction: { step: "0.05", min: 0, max: 0.5 },
+};
+
+export function LineReactionSettings({ config, setConfig, sessions, showToast, practice = false }: {
+  config: Config;
+  setConfig: Dispatch<SetStateAction<Config>>;
+  sessions: LineSession[];
+  showToast: (kind: "success" | "error", text: string) => void;
+  practice?: boolean;
+}) {
+  const field = (key: keyof typeof numberFields, label: string) => {
+    const limits = numberFields[key];
+    return (
+    <label className="grid gap-1 text-xs text-slate-300">{label}
+      <input className="rounded bg-ink-950 p-2" type="number" required step={limits.step} min={limits.min} max={limits.max} value={Number(config[key])}
+        onInvalid={event => {
+          event.preventDefault();
+          showToast("error", `${label}: nhập từ ${limits.min} đến ${limits.max}, bước ${limits.step}.`);
+        }}
+        onChange={event => setConfig({ ...config, [key]: Number(event.target.value) })} />
+    </label>
+    );
+  };
+  const toggleSession = (value: string) => setConfig(current => {
+    if (current.recovery_mode === "session_price" && value === "off_hours") return current;
+    const selected = current.trade_sessions.includes(value)
+      ? current.trade_sessions.filter(session => session !== value)
+      : [...current.trade_sessions, value];
+    return selected.length ? { ...current, trade_sessions: selected } : current;
+  });
+  const setRecoveryMode = (mode: "average_body" | "price" | "session_price") => setConfig(current => ({
+    ...current,
+    recovery_mode: mode,
+    trade_sessions: mode === "session_price"
+      ? current.trade_sessions.filter(session => session !== "off_hours")
+      : current.trade_sessions,
+    recovery_price_by_session: {
+      ...sessionRecoveryDefaults,
+      ...current.recovery_price_by_session,
+    },
+  }));
+  const setSessionRecovery = (session: string, price: number) => setConfig(current => ({
+    ...current,
+    recovery_price_by_session: {
+      ...sessionRecoveryDefaults,
+      ...current.recovery_price_by_session,
+      [session]: price,
+    },
+  }));
+  return <>
+        <fieldset className="grid gap-1.5">
+          <legend className="mb-1 text-xs text-slate-300">Phiên giao dịch <span className="text-slate-500">· {config.trade_sessions.length}/{sessions.length} đã chọn</span></legend>
+          <div className="grid grid-cols-2 gap-1 rounded-md border border-ink-700 bg-ink-950 p-2">
+            {sessions.map(session => {
+              const disabled = config.recovery_mode === "session_price" && session.value === "off_hours";
+              return <label key={session.value} className={`flex items-center gap-2 rounded px-1.5 py-1 text-xs ${disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer hover:bg-white/5"}`}>
+                <input type="checkbox" disabled={disabled} checked={!disabled && config.trade_sessions.includes(session.value)} onChange={() => toggleSession(session.value)} />
+                <span><span className="block">{session.label}</span><span className="text-[9px] text-slate-500">{disabled ? "Tắt theo profile" : `${session.start_utc}–${session.end_utc} UTC`}</span></span>
+              </label>;
+            })}
+          </div>
+          <p className="text-[10px] text-slate-500">Giờ cố định UTC · profile theo phiên luôn tắt Off-hours.</p>
+        </fieldset>
+        <div className="grid grid-cols-2 gap-2">
+          <div className={`col-span-2 rounded-lg border p-3 ${config.recovery_mode !== "average_body" ? "border-amber-400/60 bg-amber-400/10" : "border-cyan-400/60 bg-cyan-400/10"}`}>
+            <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-300">Chế độ recovery</p>
+            <button type="button" role="switch" aria-label="Recovery theo Price" aria-checked={config.recovery_mode !== "average_body"}
+              className="flex w-full items-center justify-between gap-2 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white"
+              onClick={() => setRecoveryMode(config.recovery_mode === "average_body" ? "session_price" : "average_body")}>
+              <span className={`text-xs font-semibold ${config.recovery_mode === "average_body" ? "text-cyan-200" : "text-slate-500"}`}>Average body</span>
+              <span aria-hidden="true" className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${config.recovery_mode !== "average_body" ? "bg-amber-400" : "bg-cyan-400"}`}>
+                <span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform motion-reduce:transition-none ${config.recovery_mode !== "average_body" ? "translate-x-5" : "translate-x-0"}`} />
+              </span>
+              <span className={`text-xs font-semibold ${config.recovery_mode !== "average_body" ? "text-amber-200" : "text-slate-500"}`}>Price</span>
+            </button>
+            {config.recovery_mode !== "average_body" ? <div className="mt-3 grid grid-cols-2 rounded-md bg-ink-950/70 p-1 text-[11px]">
+              <button type="button" className={`rounded px-2 py-1.5 ${config.recovery_mode === "price" ? "bg-amber-400/20 font-semibold text-amber-200" : "text-slate-500"}`} onClick={() => setRecoveryMode("price")}>Cố định</button>
+              <button type="button" className={`rounded px-2 py-1.5 ${config.recovery_mode === "session_price" ? "bg-amber-400/20 font-semibold text-amber-200" : "text-slate-500"}`} onClick={() => setRecoveryMode("session_price")}>Theo phiên</button>
+            </div> : null}
+            <p className={`mt-2 text-[11px] ${config.recovery_mode !== "average_body" ? "text-amber-200" : "text-cyan-200"}`}>
+              {config.recovery_mode === "session_price" ? "Ngưỡng lấy theo phiên của cây M15" : config.recovery_mode === "price" ? "Đang dùng số giá cố định" : "Đang dùng hệ số × thân nến trung bình"}
+            </p>
+          </div>
+          {config.recovery_mode === "session_price" ? <div className="col-span-2 grid grid-cols-2 gap-2 rounded-md border border-amber-400/20 bg-ink-950/60 p-2">
+            {sessions.filter(session => session.value !== "off_hours").map(session => <label key={session.value} className="grid gap-1 text-[11px] text-slate-300">{session.label}
+              <input type="number" required min="0.5" max="50" step="0.5" className="rounded bg-ink-950 p-2" value={config.recovery_price_by_session?.[session.value] ?? sessionRecoveryDefaults[session.value]}
+                onChange={event => setSessionRecovery(session.value, Number(event.target.value))} />
+            </label>)}
+            <div className="col-span-2 flex items-center justify-between rounded bg-rose-400/5 px-2 py-1.5 text-[11px]"><span className="text-slate-400">Off-hours</span><strong className="text-rose-300">Tắt · không trade</strong></div>
+          </div> : config.recovery_mode === "price" ? <label className="grid gap-1 text-xs">Recovery (giá)<input type="number" required min="0.5" max="50" step="0.5" className="rounded bg-ink-950 p-2" value={config.recovery_price ?? 8} onChange={event => setConfig({ ...config, recovery_price: Number(event.target.value) })} /></label> : field("recovery_ratio", "Recovery / body")}
+          {config.recovery_mode === "average_body" ? field("body_period", "Số nến baseline") : config.recovery_mode === "price" ? <div aria-hidden="true" /> : null}
+          {field("stop_buffer_atr", "Buffer ATR M15")}
+          {field("max_stop_h1_atr", "Max SL / ATR H1")}
+          {field("limit_offset", "Trả giá từ close")}
+          {field("limit_ttl_minutes", "Limit TTL (phút)")}
+        </div>
+        <p className="text-[10px] text-slate-500">{config.recovery_mode !== "average_body" ? "Price: chỉ dùng Dis đã nhập. Dis = 0 vào market; Dis > 0 đặt limit, không tự động trả giá." : "Trả giá = 0: market nếu recovery dưới 3x. Từ 3x, hệ thống tự đặt limit sâu dần; số nhập tại đây là mức trả giá tối thiểu."}</p>
+        <label className="grid gap-1 text-xs">TP tối đa<select className="bg-ink-950 p-2" value={config.risk_reward} onChange={event => setConfig({ ...config, risk_reward: Number(event.target.value) })}>
+          <option value="1.5">1,5R</option><option value="2">2R</option><option value="2.5">2,5R</option><option value="3">3R</option></select></label>
+        {!practice && <>
+        <label className="grid gap-1 text-xs">Cách chọn TP<select className="bg-ink-950 p-2" value={config.target_mode} onChange={event => setConfig({ ...config, target_mode: event.target.value })}>
+          <option value="fixed_rr">Fixed RR</option><option value="wave_safe">Wave Safe</option><option value="wave_base">Wave Base</option></select></label>
+        <label className="text-xs"><input type="checkbox" checked={config.partial_enabled} onChange={event => setConfig({ ...config, partial_enabled: event.target.checked })} /> Quản lý tại R + BE</label>
+        {config.partial_enabled && <div className="grid gap-1.5"><div className="grid grid-cols-2 gap-2">{field("partial_trigger_r", "Trigger R")}{field("partial_fraction", "Tỷ lệ chốt (0–0,5)")}</div><p className="text-[10px] text-slate-500">Đặt tỷ lệ chốt = 0 để chỉ dời SL về hòa vốn.</p></div>}
+        </>}
+  </>;
+}

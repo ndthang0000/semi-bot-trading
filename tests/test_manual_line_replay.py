@@ -125,3 +125,43 @@ execution_timeframe = "M15"
         self.assertEqual(resumed, self.session)
         self.assertEqual({line["state"] for line in resumed["lines"]}, {"armed", "cancelled"})
         self.assertEqual(resumed["cursor_at"], START.isoformat())
+
+    def test_practice_draft_arm_and_drawings_are_isolated_and_point_in_time(self):
+        self.start()
+        start = (START - timedelta(hours=1)).isoformat()
+        end = (START + timedelta(hours=4)).isoformat()
+        line, = self.act("draft", direction="long", price=105, visual_start=start, visual_end=end)["lines"]
+        self.assertEqual(line["state"], "draft")
+        self.assertEqual(line["visual_start"], start)
+        first_close = self.act("next")
+        self.assertEqual(first_close["lines"][0]["state"], "draft")
+        self.assertEqual(first_close["trades"], [])
+
+        config = {**self.session["default_config"], "risk_reward": 3}
+        revised, = self.act("save", line_id=line["id"], price=106, config=config, visual_end=end)["lines"]
+        self.assertEqual(revised["config"]["risk_reward"], 3)
+        armed, = self.act("arm", line_id=line["id"])["lines"]
+        self.assertEqual(armed["state"], "armed")
+        self.assertEqual(armed["armed_at"], first_close["cursor_at"])
+        self.assertEqual([event["event"] for event in armed["events"]], ["manual_draft", "manual_save", "armed"])
+
+        drawing = {
+            "drawing_type": "fib_retracement", "origin_timeframe": "H1",
+            "anchors": [{"time": start, "price": 100}, {"time": START.isoformat(), "price": 120}],
+        }
+        future = {**drawing, "anchors": [drawing["anchors"][0], {"time": end, "price": 120}]}
+        blocked = self.client.post(f"{self.path}/drawings", json={"revision": self.session["revision"], "drawing": future})
+        self.assertEqual(blocked.status_code, 422)
+        created = self.client.post(f"{self.path}/drawings", json={"revision": self.session["revision"], "drawing": drawing})
+        self.assertEqual(created.status_code, 200, created.text)
+        self.session = self.client.get(self.path).json()
+        shown = self.client.get(f"{self.path}/chart", params={"timeframe": "M15"}).json()
+        self.assertEqual(shown["drawings"][0]["id"], created.json()["drawing"]["id"])
+        self.assertEqual(self.client.get("/api/chart-drawings").json()["drawings"], [])
+        self.act("finish")
+        earlier = self.client.get(f"{self.path}/chart", params={"review_at": START.isoformat()}).json()
+        self.assertEqual(earlier["drawings"], [])
+        self.assertEqual(earlier["payload"]["layers"]["replay_lines"][0]["state"], "draft")
+        self.assertTrue(self.client.get(ROUTE).json()["sessions"][0]["finished"])
+        with connect(self.db) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM line_reaction_plans").fetchone()[0], 0)

@@ -5,6 +5,7 @@ from .line_reaction import dt
 
 LINE_STATES = {
     "armed": "armed",
+    "manual_draft": "draft",
     "triggered": "triggered",
     "signal_reset_session": "armed",
     "filled": "open",
@@ -81,15 +82,23 @@ def project_backtest_lines(events, start, cutoff, trades):
             phase = "open"
         if phase == "open" and dt(event["at"]) == cutoff_at:
             continue
-        if kind == "armed":
+        if kind in {"armed", "manual_draft"}:
+            previous = lines.get(line_id, {})
             lines[line_id] = {
+                **previous,
                 "id": line_id, "direction": event["direction"], "price": event["line_price"],
-                "armed_at": event["at"], "pivot_at": event["pivot_at"], "expires_at": event["expires_at"],
-                "state": "armed", "last_event_at": event["at"], "ended_at": None, "events": [],
+                "armed_at": event["at"], "pivot_at": event.get("pivot_at"), "expires_at": event["expires_at"],
+                "state": "armed", "last_event_at": event["at"], "ended_at": None, "events": previous.get("events", []),
                 "fibonacci": event.get("fibonacci"),
             }
+            lines[line_id].update({key: event[key] for key in ("visual_start", "visual_end", "config") if key in event})
         if kind == "sent":
             state = "pending" if event["order_type"] == "limit" else "triggered"
+        elif kind == "manual_save":
+            state = lines[line_id]["state"]
+            lines[line_id].update(price=event["line_price"], **{
+                key: event[key] for key in ("visual_start", "visual_end", "config", "expires_at")
+            })
         else:
             state = LINE_STATES.get(kind)
         if state is None or line_id not in lines:

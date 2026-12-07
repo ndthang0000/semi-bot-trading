@@ -1,3 +1,4 @@
+import type { LineDraft } from "../store/lineReactionStore";
 import { lineDraftFromPoints } from "./chart/lineDrawing";
 import { useLineReactionStore } from "../store/lineReactionStore";
 import { LineReactionLayer } from "./chart/LineReactionLayer";
@@ -9,6 +10,7 @@ import {
   createChart,
   CrosshairMode,
   type IChartApi,
+  type UTCTimestamp,
   type ISeriesApi,
   LineSeries,
   LineStyle,
@@ -52,6 +54,7 @@ import {
   manualZoneSpec,
   normalizeCandleData,
   projectedTimeFromCoordinate,
+  projectedTimeCoordinate,
   readCurrentViewport,
   readSwingType,
   restoreLockedViewport,
@@ -123,8 +126,15 @@ type TradingChartProps = {
   onEntityCreated?: () => void;
   onZonePersisted?: (zone: PriceZone) => void;
   onDrawingsChanged?: () => void;
-  onReplayPricePick?: (price: number) => void;
   onReplayLineSelect?: (id: string) => void;
+  focusReplayLine?: { id: string };
+  onPracticeDraft?: (draft: LineDraft) => void;
+  onReplayStartPick?: (candle: ChartCandle) => void;
+  practiceDrawings?: {
+    create: typeof createChartDrawing;
+    update: typeof updateChartDrawing;
+    remove: typeof deleteChartDrawing;
+  };
   viewIdentity?: string;
   onLoadOlder?: () => void;
 };
@@ -154,8 +164,12 @@ const MIN_ZONE_HEIGHT = 0.01;
 const MIN_ZONE_DURATION_SECONDS = 60;
 
 
-export function TradingChart({ payload, drawings = [], spread, newsData, onEntityCreated, onZonePersisted, onDrawingsChanged, onReplayPricePick, onReplayLineSelect, viewIdentity, onLoadOlder }: TradingChartProps) {
+export function TradingChart({ payload, drawings = [], spread, newsData, onEntityCreated, onZonePersisted, onDrawingsChanged, onReplayLineSelect, focusReplayLine, onPracticeDraft, onReplayStartPick, practiceDrawings, viewIdentity, onLoadOlder }: TradingChartProps) {
+  const saveDrawing = practiceDrawings?.create ?? createChartDrawing;
+  const editDrawing = practiceDrawings?.update ?? updateChartDrawing;
+  const deleteDrawing = practiceDrawings?.remove ?? deleteChartDrawing;
   const [lineDraw, setLineDraw] = useState<{ start: DrawingPoint; end: DrawingPoint } | null>(null);
+  const [practiceCursor, setPracticeCursor] = useState<number | null>(null);
   const lineKind = useChartStore(state => state.addEntityKind);
   const isLineDrawing = lineKind === "line_buy" || lineKind === "line_sell";
   const lineReactionSelected = useChartStore(state => state.selectedPlaybooks.includes("line_reaction_v1"));
@@ -488,11 +502,13 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
     const rangeStart = toUnixTime(currentPayload.range.start);
     const rangeEnd = toUnixTime(currentPayload.range.end);
     const replayBoxes = (currentPayload.layers.replay_lines ?? []).flatMap((line) => {
-      const leftTime = Math.max(rangeStart, toUnixTime(line.visible_from ?? line.armed_at));
+      const leftTime = Math.max(rangeStart, toUnixTime(line.visual_start ?? line.visible_from ?? line.armed_at));
       const rightTime = line.ended_at ? Math.min(rangeEnd, toUnixTime(line.ended_at)) : rangeEnd;
       const left = interpolateChartX(timeScale, Math.min(leftTime, rangeEnd), candleDataRef.current);
-      const right = currentPayload.replay?.manual_session && !line.ended_at
-        ? plotWidth - 4 : interpolateChartX(timeScale, rightTime, candleDataRef.current);
+      const right = line.visual_end && !line.ended_at
+        ? projectedTimeCoordinate(timeScale, currentPayload.layers.candles, toUnixTime(line.visual_end))
+        : currentPayload.replay?.manual_session && !line.ended_at
+          ? plotWidth - 4 : interpolateChartX(timeScale, rightTime, candleDataRef.current);
       const y = series.priceToCoordinate(line.price);
       if (left === null || right === null || y === null || y < 0 || y > height || right < 0 || left > plotWidth) return [];
       const x = Math.max(0, Math.min(left, plotWidth - 20));
@@ -973,12 +989,25 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
     };
   }, [priceFromClientY, timeFromClientX]);
 
+  const chartDrawingPointFromPointer = useCallback((clientX: number, clientY: number): DrawingPoint | null => {
+    const point = drawingPointFromPointer(clientX, clientY);
+    const current = payloadRef.current;
+    if (!point || !current.replay?.manual_session || !drawingToolRef.current.startsWith("fib_")) return point;
+    const lastCandle = current.layers.candles.at(-1);
+    if (!lastCandle) return point;
+    const lastTime = toUnixTime(lastCandle.time);
+    if (toUnixTime(point.time) <= lastTime) return point;
+    const x = chartRef.current?.timeScale().timeToCoordinate(lastTime);
+    return { ...point, x: x ?? point.x, time: lastCandle.time };
+  }, [drawingPointFromPointer]);
+
   const changeDrawingTool = useCallback((tool: ChartDrawingTool) => {
     setAddEntityKind(null);
     setDrawingTool(tool);
     setSelectedCandle(null);
     setSelectedDrawingId(null);
     setDrawingMessage(null);
+    setDrawError(null);
     setMeasurePreview(null);
     setFibExtensionPreview(null);
     setCopyPriceGuide(null);
@@ -994,7 +1023,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
     content: string | null = null,
   ) => {
     try {
-      const created = await createChartDrawing({
+      const created = await saveDrawing({
         symbol: payloadRef.current.symbol,
         drawing_type: drawingType,
         origin_timeframe: payloadRef.current.timeframe,
@@ -1005,14 +1034,14 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
       });
       setSelectedDrawingId(created.id);
       setDrawingTool("cursor");
-      setDrawingMessage("Đã lưu drawing.");
+      setDrawingMessage(created.id.startsWith("temporary-") ? "Đã vẽ tạm trên chart." : "Đã lưu drawing.");
       onDrawingsChanged?.();
       return created;
     } catch (error) {
       setDrawError(error instanceof Error ? error.message : "Could not save chart drawing.");
       return null;
     }
-  }, [onDrawingsChanged]);
+  }, [onDrawingsChanged, saveDrawing]);
 
   const beginChartDrawing = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (drawingTool === "cursor") return;
@@ -1021,7 +1050,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
       setDrawingTool("cursor");
       return;
     }
-    const point = drawingPointFromPointer(event.clientX, event.clientY);
+    const point = chartDrawingPointFromPointer(event.clientX, event.clientY);
     if (!point) return;
     event.preventDefault();
     event.stopPropagation();
@@ -1077,25 +1106,26 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
     }
     drawingInteractionRef.current = { tool: drawingTool, start: point };
     setMeasurePreview({ start: point, end: point });
-  }, [drawingPointFromPointer, drawingTool, persistDrawing]);
+  }, [chartDrawingPointFromPointer, drawingTool, persistDrawing]);
 
   useEffect(() => { setLineDraw(null); setLinePriceGuide(null); }, [lineKind, payload.symbol, payload.timeframe, payload.replay?.as_of]);
 
   const lineClick = (event: ReactPointerEvent<HTMLDivElement>) => {
     event.preventDefault(); event.stopPropagation();
-    if (payload.replay) return;
+    if (payload.replay && !onPracticeDraft) return;
     const point = drawingPointFromPointer(event.clientX, event.clientY);
     if (!point) return;
     if (!lineDraw) { setLineDraw({ start: point, end: point }); setLinePriceGuide(null); return; }
     const draft = lineDraftFromPoints(lineDraw.start, point, lineKind === "line_buy" ? "long" : "short");
     if (!draft) return;
-    useLineReactionStore.getState().setDraft(draft);
+    if (onPracticeDraft) onPracticeDraft(draft);
+    else useLineReactionStore.getState().setDraft(draft);
     setSelected(null);
     setLineDraw(null); setAddEntityKind(null); setInspectorTab("zones");
   };
 
   const handleDrawingHover = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    const point = drawingPointFromPointer(event.clientX, event.clientY);
+    const point = chartDrawingPointFromPointer(event.clientX, event.clientY);
     if (!point) return;
     if (drawingTool === "copy_price") {
       setCopyPriceGuide({ y: point.y, price: point.price });
@@ -1104,7 +1134,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
     } else if (drawingTool === "fib_extension" && fibExtensionAnchorsRef.current.length > 0) {
       setFibExtensionPreview({ anchors: fibExtensionAnchorsRef.current, cursor: point });
     }
-  }, [drawingPointFromPointer, drawingTool]);
+  }, [chartDrawingPointFromPointer, drawingTool]);
 
   useEffect(() => {
     const cancel = () => {
@@ -1113,7 +1143,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
     const move = (event: PointerEvent) => {
       const interaction = drawingInteractionRef.current;
       if (!interaction) return;
-      const point = drawingPointFromPointer(event.clientX, event.clientY);
+      const point = chartDrawingPointFromPointer(event.clientX, event.clientY);
       if (!point) return;
       event.preventDefault();
       setMeasurePreview({ start: interaction.start, end: point });
@@ -1122,16 +1152,19 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
       const interaction = drawingInteractionRef.current;
       if (!interaction) return;
       drawingInteractionRef.current = null;
-      const point = drawingPointFromPointer(event.clientX, event.clientY);
+      const point = chartDrawingPointFromPointer(event.clientX, event.clientY);
+      setMeasurePreview(null);
       if (!point) return;
       if (interaction.tool === "volume_profile") {
         const anchors = snappedVolumeProfileAnchors(interaction.start, point, candleDataRef.current, payloadRef.current.timeframe);
-        setMeasurePreview(null);
         void persistDrawing("volume_profile_fixed_range", anchors, defaultVolumeProfileSettings());
         return;
       }
+      if (payloadRef.current.replay?.manual_session && point.time === interaction.start.time) {
+        setDrawError("Kéo Fibonacci qua ít nhất hai nến khác nhau trên phần chart đã hiển thị.");
+        return;
+      }
       const variant = interaction.tool === "fib_ote" ? "ote" : "standard";
-      setMeasurePreview(null);
       void persistDrawing(
         "fib_retracement",
         [
@@ -1149,17 +1182,17 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("blur", cancel);
     };
-  }, [drawingPointFromPointer, persistDrawing]);
+  }, [chartDrawingPointFromPointer, persistDrawing]);
 
   const removeDrawing = useCallback(async (drawing: ChartDrawing) => {
     try {
-      await deleteChartDrawing(drawing);
+      await deleteDrawing(drawing);
       setSelectedDrawingId(null);
       onDrawingsChanged?.();
     } catch (error) {
       setDrawError(error instanceof Error ? error.message : "Could not delete chart drawing.");
     }
-  }, [onDrawingsChanged]);
+  }, [deleteDrawing, onDrawingsChanged]);
 
   const beginMoveDrawing = useCallback((event: ReactPointerEvent<HTMLButtonElement>, drawing: ChartDrawing) => {
     if (drawing.locked || drawing.drawing_type !== "note") return;
@@ -1192,7 +1225,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
         scheduleOverlayRecalc();
         return;
       }
-      void updateChartDrawing(moving.drawing, { anchors: [{ time: point.time, price: point.price }] })
+      void editDrawing(moving.drawing, { anchors: [{ time: point.time, price: point.price }] })
         .then(() => {
           setDrawingMessage("Đã di chuyển note.");
           onDrawingsChanged?.();
@@ -1209,7 +1242,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
     };
-  }, [drawingPointFromPointer, onDrawingsChanged, scheduleOverlayRecalc]);
+  }, [drawingPointFromPointer, editDrawing, onDrawingsChanged, scheduleOverlayRecalc]);
 
   const beginRangeMoveDrawing = useCallback((event: ReactPointerEvent<HTMLButtonElement>, drawing: ChartDrawing, anchorIndex: number) => {
     if (drawing.locked || drawing.drawing_type !== "volume_profile_fixed_range") return;
@@ -1245,7 +1278,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
         scheduleOverlayRecalc();
         return;
       }
-      void updateChartDrawing(moving.drawing, { anchors })
+      void editDrawing(moving.drawing, { anchors })
         .then(() => {
           setDrawingMessage("Đã cập nhật range Volume Profile.");
           onDrawingsChanged?.();
@@ -1262,17 +1295,17 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
     };
-  }, [onDrawingsChanged, scheduleOverlayRecalc, timeFromClientX]);
+  }, [editDrawing, onDrawingsChanged, scheduleOverlayRecalc, timeFromClientX]);
 
   const saveVolumeProfileSettings = useCallback(async (drawing: ChartDrawing, settings: VolumeProfileSettings) => {
     try {
-      await updateChartDrawing(drawing, { properties: settings });
+      await editDrawing(drawing, { properties: settings });
       setDrawingMessage("Đã lưu Volume Profile settings.");
       onDrawingsChanged?.();
     } catch (error) {
       setDrawError(error instanceof Error ? error.message : "Could not update Volume Profile settings.");
     }
-  }, [onDrawingsChanged]);
+  }, [editDrawing, onDrawingsChanged]);
 
   const createPreviousDayVolumeProfile = useCallback(async () => {
     if (payloadRef.current.replay) {
@@ -1360,7 +1393,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
     const hotkeys = (event: KeyboardEvent) => {
       if (payloadRef.current.replay?.manual_session) return;
       const selectedLineId = useLineReactionStore.getState().selectedId;
-      if (event.key === "Escape" && selectedLineId) {
+      if (event.key === "Escape" && selectedLineId && !payloadRef.current.replay) {
         useLineReactionStore.getState().select(null);
       }
       if (isEditableHotkeyTarget(event.target) || event.repeat) return;
@@ -1379,7 +1412,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
         event.stopImmediatePropagation();
         setPendingNote(null);
         changeDrawingTool(tool);
-      } else if ((event.key === "Delete" || event.key === "Backspace") && selectedLineId) {
+      } else if ((event.key === "Delete" || event.key === "Backspace") && selectedLineId && !payloadRef.current.replay) {
         const plan = useLineReactionStore.getState().plans.find(item => item.id === selectedLineId);
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -1389,7 +1422,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
             useLineReactionStore.getState().upsertPlan(plan);
             useLineReactionStore.getState().select(null);
           }).catch(error => window.alert(error instanceof Error ? error.message : "Không thể xóa Line"));
-      } else if ((event.key === "Delete" || event.key === "Backspace") && selectedDrawingId) {
+      } else if ((event.key === "Delete" || event.key === "Backspace") && selectedDrawingId && (!payloadRef.current.replay?.manual_session || practiceDrawings)) {
         const drawing = drawingsRef.current.find((item) => item.id === selectedDrawingId);
         if (drawing) {
           event.preventDefault();
@@ -1399,7 +1432,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
     };
     window.addEventListener("keydown", hotkeys, true);
     return () => window.removeEventListener("keydown", hotkeys, true);
-  }, [changeDrawingTool, removeDrawing, selectedDrawingId]);
+  }, [changeDrawingTool, practiceDrawings, removeDrawing, selectedDrawingId]);
 
   useEffect(() => {
     if (!drawingMessage) return;
@@ -2215,7 +2248,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
   const selectedH1ImpulseMarker = selectedCandle
     ? (payload.layers.h1_impulse_markers ?? []).find((marker) => marker.time === selectedCandle.time) ?? null
     : null;
-  const canPreviewSelectedH1Impulse = payload.timeframe === "H1"
+  const canPreviewSelectedH1Impulse = !payload.replay?.manual_session && payload.timeframe === "H1"
     && selectedPlaybooks.includes("h1_impulse_retest_v1")
     && selectedH1ImpulseMarker !== null;
   useEffect(() => {
@@ -2307,6 +2340,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
           trades={payload.layers.trades}
           onSelectTrade={selectTrade}
           onSelectLine={onReplayLineSelect}
+          focusLine={focusReplayLine}
         />
       ) : null}
       {canOpenQuickOrder(selectedPlaybooks, !payload.replay && payload.range.start_index === null
@@ -2319,7 +2353,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
           clientYToPrice={priceFromClientY}
         />
       ) : null}
-      {payload.replay?.manual_session ? (
+      {payload.replay?.manual_session && !practiceDrawings ? (
         <ChartDrawingLayer
           drawings={renderedDrawings}
           measure={null}
@@ -2333,6 +2367,8 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
           onRangeMoveStart={() => undefined}
         />
       ) : <ChartDrawingControls
+        showToolbarOnMobile={Boolean(practiceDrawings)}
+        hideDrawingHint={Boolean(drawError)}
         drawings={renderedDrawings}
         measure={measurePreview}
         fibExtensionPreview={fibExtensionPreview}
@@ -2377,17 +2413,31 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
           changeDrawingTool("cursor");
         }}
       />}
-      {onReplayPricePick ? (
+      {onReplayStartPick ? (
         <div className="absolute bottom-7 left-0 top-0 z-[65] cursor-crosshair"
           style={{ width: drawingPlotWidth }}
-          aria-label="Chọn giá đặt Line trên chart"
+          aria-label="Choose a candle to start Practice"
+          onPointerMove={(event) => {
+            const time = timeFromClientX(event.clientX);
+            setPracticeCursor(time === null ? null
+              : chartRef.current?.timeScale().timeToCoordinate(time as UTCTimestamp) ?? null);
+          }}
+          onPointerLeave={() => setPracticeCursor(null)}
           onClick={(event) => {
-            event.stopPropagation();
-            const picked = priceFromClientY(event.clientY);
-            if (picked !== null && Number.isFinite(picked)) onReplayPricePick(picked);
-          }} />
+            const time = timeFromClientX(event.clientX);
+            if (time === null) return;
+            const candle = payload.layers.candles.find((item) => Number(toUnixTime(item.time)) === time);
+            if (candle) {
+              setPracticeCursor(null);
+              onReplayStartPick(candle);
+            }
+          }}>
+          {practiceCursor !== null ? <span aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 border-l border-dashed border-cyan-300/80"
+            style={{ left: practiceCursor }} /> : null}
+        </div>
       ) : null}
-      {addEntityKind && !payload.replay?.manual_session ? (
+      {addEntityKind && (!payload.replay?.manual_session || (onPracticeDraft && isLineDrawing)) ? (
         <div
           className="absolute inset-0 z-40 cursor-crosshair"
           onClick={(event) => event.stopPropagation()}
@@ -2405,12 +2455,12 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
       ) : null}
       {addEntityKind ? (
         <div className="pointer-events-none absolute left-4 top-4 z-50 rounded-md border border-cyan-400/40 bg-ink-900/90 px-3 py-2 text-xs text-cyan-100 shadow-lg">
-          {isLineDrawing ? (lineDraw ? "Di chuột ngang sang trái · click lần hai để lưu Draft · Esc hủy" : "Click điểm đầu của line · Esc hủy") : "Drag to add " + manualZoneSpec(addEntityKind).label}
+          {isLineDrawing ? (lineDraw ? (onPracticeDraft ? "Click bên phải mốc Replay để đặt expiry · Esc hủy" : "Click lần hai để lưu Draft · Esc hủy") : "Click điểm đầu của line · Esc hủy") : "Drag to add " + manualZoneSpec(addEntityKind).label}
         </div>
       ) : null}
       {isLineDrawing && lineDraw && <div className={"pointer-events-none absolute z-50 border-t-2 border-dashed " + (lineKind === "line_buy" ? "border-emerald-400" : "border-rose-400")} style={{ top: lineDraw.start.y, left: Math.min(lineDraw.start.x, lineDraw.end.x), width: Math.abs(lineDraw.end.x-lineDraw.start.x) }} />}
       {drawError ? (
-        <div className="pointer-events-none absolute left-4 top-4 z-40 max-w-sm rounded-md border border-rose-500/40 bg-rose-950/90 px-3 py-2 text-xs text-rose-100 shadow-lg">
+        <div role="alert" className="pointer-events-none absolute left-4 top-4 z-[68] max-w-sm rounded-md border border-rose-500/40 bg-rose-950 px-3 py-2 text-xs text-rose-100 shadow-lg">
           {drawError}
         </div>
       ) : null}

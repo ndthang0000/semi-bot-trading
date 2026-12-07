@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { compactTime, price } from "../../lib/time";
 import type { ReplayLine, TradeOrder } from "../../types";
 
@@ -10,6 +10,7 @@ export interface ReplayLineBox {
 }
 
 const EVENT_LABELS: Record<string, string> = {
+  manual_draft: "Draft created", manual_save: "Config saved",
   armed: "Armed", triggered: "M15 trigger", signal_reset_session: "Re-armed",
   sent: "Order sent", filled: "Filled", closed: "Closed",
   line_invalidated_breakout: "H1 breakout", line_expired: "Line expired",
@@ -18,7 +19,7 @@ const EVENT_LABELS: Record<string, string> = {
   manual_move: "Line moved", manual_extend: "Expiry extended", manual_cancelled: "Line cancelled",
 };
 
-export function ReplayLineLayer({ boxes, lines, symbolRunId, selectedTrade, trades, onSelectTrade, onSelectLine }: {
+export function ReplayLineLayer({ boxes, lines, symbolRunId, selectedTrade, trades, onSelectTrade, onSelectLine, focusLine }: {
   boxes: ReplayLineBox[];
   lines: ReplayLine[];
   symbolRunId: string;
@@ -26,9 +27,13 @@ export function ReplayLineLayer({ boxes, lines, symbolRunId, selectedTrade, trad
   trades: TradeOrder[];
   onSelectTrade: (trade: TradeOrder) => void;
   onSelectLine?: (id: string) => void;
+  focusLine?: { id: string };
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [closedTradeId, setClosedTradeId] = useState<string | null>(null);
+  useEffect(() => {
+    if (focusLine) setSelectedId(focusLine.id);
+  }, [focusLine]);
   const linkedTradeId = selectedTrade?.metadata.run_id === symbolRunId &&
     selectedTrade.id !== closedTradeId ? selectedTrade.id : null;
   const selected = lines.find((line) => selectedId

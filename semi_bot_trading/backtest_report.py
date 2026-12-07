@@ -522,7 +522,8 @@ def manual_replay_details(result: BacktestResult) -> str:
     return table(
         "Line decisions", ("UTC", "Action", "Line ID", "Side", "Price", "Hours", "Reason"),
         ((item.get("at", ""), item["kind"], item["line_id"], item.get("direction", ""),
-          item.get("price", ""), item.get("hours", ""), item.get("reason", "")) for item in decisions),
+          item.get("price", ""), item.get("hours", ""), item.get("reason", ""))
+         for item in decisions if "line_id" in item),
     ) + table(
         "All closed simulated trades", ("Line ID", "Side", "Entry UTC", "Exit UTC", "Entry", "SL", "TP", "Exit", "Status", "PnL R"),
         ((trade.setup_id, trade.direction, trade.entry_time, trade.exit_time, trade.entry_price, trade.stop_loss,

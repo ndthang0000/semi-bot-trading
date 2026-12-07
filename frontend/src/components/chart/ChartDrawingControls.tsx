@@ -10,6 +10,8 @@ export type PendingChartNote = {
 };
 
 type Props = {
+  showToolbarOnMobile?: boolean;
+  hideDrawingHint?: boolean;
   drawings: RenderedChartDrawing[];
   measure: MeasurePreview | null;
   fibExtensionPreview: FibExtensionPreview | null;
@@ -65,6 +67,7 @@ export function ChartDrawingControls(props: Props) {
         />
       ) : null}
       <ChartDrawingToolbar
+        showOnMobile={props.showToolbarOnMobile}
         activeTool={props.activeTool}
         onToolChange={props.onToolChange}
         onPreviousDayVolumeProfile={props.onPreviousDayVolumeProfile}
@@ -75,7 +78,7 @@ export function ChartDrawingControls(props: Props) {
         onClose={props.onDrawingDeselect}
         onSave={props.onVolumeProfileSettingsSave}
       />
-      {props.activeTool !== "cursor" && !props.pendingNote ? (
+      {props.activeTool !== "cursor" && !props.pendingNote && !props.hideDrawingHint ? (
         <div className="pointer-events-none absolute left-4 top-4 z-[65] hidden rounded-lg border border-cyan-400/35 bg-ink-900/92 px-3 py-2 text-xs text-cyan-100 shadow-lg lg:block">
           {drawingHint(props.activeTool, props.measureHasStart, props.fibExtensionAnchorCount)}
           <span className="ml-2 text-slate-500">Esc để hủy</span>

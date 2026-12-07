@@ -2,6 +2,7 @@ from contextlib import closing
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 import json
+import math
 from pathlib import Path
 import tomllib
 from typing import Literal
@@ -12,12 +13,14 @@ from fastapi.responses import HTMLResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from .backtest import persist_backtest_result
+from .api_models import ChartDrawingCreateRequest
 from .backtest_report import render_backtest_html
 from .db import connect, init_db
 from .line_reaction import LineConfig, PLAYBOOK, dt
 from .line_reaction_backtest import SimulationOptions, SwingLineSettings, run_line_reaction_backtest
 from .line_reaction_replay import project_backtest_lines
 from .replay_chart import build_realtime_replay_payload
+from .trading_sessions import session_catalog_api
 from .volume_profile import (
     VOLUME_PROFILE_SESSION_LOOKBACK_BARS, VolumeProfileError, broker_day_session_opens,
     calculate_fixed_range_profile, previous_broker_day_range,
@@ -33,24 +36,52 @@ class StartReplay(BaseModel):
 class ChangeReplay(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     revision: int = Field(ge=0)
-    kind: Literal["add", "move", "extend", "cancel", "next", "finish"]
+    kind: Literal["add", "draft", "save", "arm", "move", "extend", "cancel", "next", "finish"]
     line_id: str | None = Field(default=None, max_length=80)
     direction: Literal["long", "short"] | None = None
     price: float | None = Field(default=None, gt=0)
     hours: float | None = Field(default=None, gt=0, le=168)
+    visual_start: AwareDatetime | None = None
+    visual_end: AwareDatetime | None = None
+    config: LineConfig | None = None
     reason: str = Field(default="", max_length=300)
 
     @model_validator(mode="after")
     def validate_action(self):
-        if self.kind == "add" and (self.direction is None or self.price is None):
+        if self.kind in {"add", "draft"} and (self.direction is None or self.price is None):
             raise ValueError("Select a direction and price")
-        if self.kind in {"move", "extend", "cancel"} and not self.line_id:
+        if self.kind in {"save", "arm", "move", "extend", "cancel"} and not self.line_id:
             raise ValueError("Select a Line")
         if self.kind == "move" and self.price is None:
             raise ValueError("Choose a new price")
         if self.kind == "extend" and self.hours is None:
             raise ValueError("Enter the hours to add")
+        if self.kind == "draft" and (self.visual_start is None or self.visual_end is None):
+            raise ValueError("Choose both Line endpoints")
+        if self.kind == "save" and (self.config is None or self.price is None or self.visual_end is None):
+            raise ValueError("Set the Line price, configuration and expiry")
+        if self.config is not None and (self.config.target_mode != "fixed_rr" or self.config.partial_enabled):
+            raise ValueError("Practice uses Fixed RR and has partial/BE disabled")
         return self
+
+
+class PracticeDrawing(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    revision: int = Field(ge=0)
+    id: str | None = Field(default=None, max_length=80)
+    drawing: ChartDrawingCreateRequest | None = None
+
+
+def practice_drawings(session, cursor):
+    drawings = {}
+    for action in json.loads(session["actions_json"]):
+        if action["at"] > cursor:
+            continue
+        if action["kind"] == "drawing_save":
+            drawings[action["drawing"]["id"]] = action["drawing"]
+        elif action["kind"] == "drawing_delete":
+            drawings.pop(action["id"], None)
+    return drawings
 
 
 def load_manual_profile(path, app_config):
@@ -119,6 +150,8 @@ def session_snapshot(session, result, events):
         "cursor_at": session["cursor_at"], "revision": session["revision"], "finished": bool(session["finished"]),
         "run_id": session["run_id"], "default_expiry_hours": json.loads(session["profile_json"])["expiry_hours"],
         "lines": project_backtest_lines(events, session["started_at"], session["cursor_at"], trades),
+        "default_config": json.loads(session["profile_json"])["line"],
+        "line_sessions": session_catalog_api(),
         "trades": trades, "closed_count": len(result.trades), "total_r": sum(trade.pnl_r for trade in result.trades),
         "open_at_end": result.diagnostics["open_at_end"], "pending_at_end": result.diagnostics["pending_at_end"],
     }
@@ -163,6 +196,15 @@ def install_manual_replay_routes(app, config, config_path, require_auth):
         if session is None:
             raise HTTPException(404, "Không tìm thấy phiên Manual Replay")
         return dict(session)
+
+    @app.get(prefix)
+    def list_practice_sessions(owner: str = Depends(require_auth)):
+        with closing(connect(config.database)) as conn, conn:
+            init_db(conn)
+            return {"sessions": [dict(row) for row in conn.execute(
+                """SELECT id, symbol, started_at, cursor_at, finished
+                   FROM manual_line_replays WHERE owner=? ORDER BY rowid DESC LIMIT 100""", (owner,),
+            )]}
 
     @app.post(prefix)
     def start_manual_replay(body: StartReplay, owner: str = Depends(require_auth)):
@@ -221,8 +263,11 @@ def install_manual_replay_routes(app, config, config_path, require_auth):
                     raise HTTPException(409, "Phiên đã đạt giới hạn 10.000 nến M15")
                 session["cursor_at"] = cursor
             elif body.kind != "finish":
-                action = {**body.model_dump(exclude={"revision"}, exclude_none=True), "at": session["cursor_at"]}
-                if body.kind == "add":
+                action = {**body.model_dump(mode="json", exclude={"revision"}, exclude_none=True), "at": session["cursor_at"]}
+                for field in ("visual_start", "visual_end"):
+                    if field in action:
+                        action[field] = dt(action[field]).isoformat()
+                if body.kind in {"add", "draft"}:
                     action.update(line_id=uuid4().hex, hours=body.hours or json.loads(session["profile_json"])["expiry_hours"])
                 actions.append(action)
                 session["actions_json"] = json.dumps(actions)
@@ -244,6 +289,47 @@ def install_manual_replay_routes(app, config, config_path, require_auth):
                          (session["cursor_at"], session["actions_json"], session["revision"], session["run_id"],
                           session["finished"], report, json.dumps(snapshot) if session["finished"] else None, session_id))
             return snapshot
+
+    @app.post(prefix + "/{session_id}/drawings")
+    def change_practice_drawing(session_id: str, body: PracticeDrawing, owner: str = Depends(require_auth)):
+        with closing(connect(config.database)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            session = get_session(conn, session_id, owner)
+            if session["finished"] or session["revision"] != body.revision:
+                raise HTTPException(409, "Practice session changed. Reload before editing.")
+            cursor = session["cursor_at"]
+            existing = practice_drawings(session, cursor).get(body.id)
+            if body.id is not None and existing is None:
+                raise HTTPException(404, "Practice drawing not found")
+            if body.drawing is None:
+                if existing is None:
+                    raise HTTPException(422, "Select a drawing")
+                action = {"at": cursor, "kind": "drawing_delete", "id": body.id}
+                drawing = None
+            else:
+                value = body.drawing
+                anchor_count = {"fib_retracement": 2, "fib_extension": 3, "note": 1, "horizontal_line": 1}
+                if value.drawing_type not in anchor_count or len(value.anchors) != anchor_count[value.drawing_type]:
+                    raise HTTPException(422, "Unsupported Practice drawing or anchor count")
+                for anchor in value.anchors:
+                    try:
+                        stamp = datetime.fromisoformat(anchor.time.replace("Z", "+00:00"))
+                        if stamp.tzinfo is None or stamp > dt(cursor) or not math.isfinite(anchor.price):
+                            raise ValueError()
+                    except ValueError as exc:
+                        raise HTTPException(422, "Choose drawing anchors at or before the Replay cursor") from exc
+                drawing = {
+                    **value.model_dump(mode="json"), "id": body.id or uuid4().hex, "symbol": session["symbol"],
+                    "created_by": owner, "created_at": existing["created_at"] if existing else cursor,
+                    "updated_at": cursor, "revision": existing["revision"] + 1 if existing else 1,
+                }
+                action = {"at": cursor, "kind": "drawing_save", "drawing": drawing}
+            actions = json.loads(session["actions_json"])
+            actions.append(action)
+            revision = session["revision"] + 1
+            conn.execute("UPDATE manual_line_replays SET actions_json=?, revision=? WHERE id=?",
+                         (json.dumps(actions), revision, session_id))
+            return {"drawing": drawing, "revision": revision}
 
     @app.get(prefix + "/{session_id}/chart")
     def manual_replay_chart(
@@ -278,7 +364,8 @@ def install_manual_replay_routes(app, config, config_path, require_auth):
                 """SELECT 1 FROM candles WHERE symbol=? AND timeframe=? AND open_time<? LIMIT 1""",
                 (symbol, timeframe, payload["range"]["start"]),
             ).fetchone() is not None
-            drawings = []
+            drawings = [drawing for drawing in practice_drawings(session, cursor).values()
+                        if timeframe in drawing["visible_timeframes"] and not drawing["hidden"]]
             volume_error = None
             if volume:
                 try:

@@ -1,4 +1,7 @@
 import { authFetch } from "./auth";
+import type { ChartDrawingCreateInput } from "./chartDrawings";
+import type { LineSession } from "./lineReaction";
+import type { LineConfig, LineDraft } from "../store/lineReactionStore";
 import type { ChartDrawing, ChartPayload, ReplayLine, Timeframe, TradeOrder } from "../types";
 
 const route = "/api/replay/manual-lines";
@@ -12,6 +15,8 @@ export type ManualReplaySession = {
   finished: boolean;
   run_id: string | null;
   default_expiry_hours: number;
+  default_config?: LineConfig;
+  line_sessions?: LineSession[];
   lines: ReplayLine[];
   trades: TradeOrder[];
   closed_count: number;
@@ -21,9 +26,15 @@ export type ManualReplaySession = {
 };
 
 export type ReplayVolume = "today" | "prev";
+export type PracticeSessionSummary = Pick<ManualReplaySession, "id" | "symbol" | "started_at" | "cursor_at"> & {
+  finished: number;
+};
 
 export type ManualReplayAction = (
   | { kind: "add"; direction: "long" | "short"; price: number; hours?: number }
+  | ({ kind: "draft" } & Omit<LineDraft, "client_request_id">)
+  | { kind: "save"; line_id: string; price: number; config: LineConfig; visual_end: string }
+  | { kind: "arm"; line_id: string }
   | { kind: "move"; line_id: string; price: number }
   | { kind: "extend"; line_id: string; hours: number }
   | { kind: "cancel"; line_id: string }
@@ -53,9 +64,20 @@ export async function readManualReplay(id: string): Promise<ManualReplaySession>
   return (await checkedResponse(route + "/" + encodeURIComponent(id))).json();
 }
 
+export async function listPracticeSessions(): Promise<PracticeSessionSummary[]> {
+  return (await (await checkedResponse(route)).json()).sessions;
+}
+
 export async function changeManualReplay(session: ManualReplaySession, action: ManualReplayAction): Promise<ManualReplaySession> {
   return (await checkedResponse(route + "/" + encodeURIComponent(session.id) + "/actions",
     { ...action, revision: session.revision })).json();
+}
+
+export async function changePracticeDrawing(session: ManualReplaySession, id: string | null, drawing: ChartDrawingCreateInput | null): Promise<{
+  drawing: ChartDrawing | null; revision: number;
+}> {
+  return (await checkedResponse(route + "/" + encodeURIComponent(session.id) + "/drawings",
+    { revision: session.revision, id, drawing })).json();
 }
 
 export async function readManualReplayChart(

@@ -23,14 +23,23 @@ type ChartPageProps = {
 };
 
 export function ChartPage(props: ChartPageProps) {
-  const [manual, setManual] = useState(false);
-  if (manual && window.location.pathname === "/replay-chart") {
-    return <ManualReplayWorkspace onExit={() => setManual(false)} />;
+  const [practice, setPractice] = useState<{ startAt?: string } | null>(
+    () => new URLSearchParams(window.location.search).get("practice") === "1" ? {} : null,
+  );
+  function openPractice(value: { startAt?: string } | null) {
+    const url = new URL(window.location.href);
+    if (value) url.searchParams.set("practice", "1");
+    else url.searchParams.delete("practice");
+    window.history.replaceState(window.history.state, "", url);
+    setPractice(value);
   }
-  return <StandardChartPage {...props} onManualReplay={() => setManual(true)} />;
+  if (practice) {
+    return <ManualReplayWorkspace startAt={practice.startAt} onExit={() => openPractice(null)} />;
+  }
+  return <StandardChartPage {...props} onManualReplay={(startAt) => openPractice({ startAt })} />;
 }
 
-function StandardChartPage({ newsData, onManualReplay }: ChartPageProps & { onManualReplay: () => void }) {
+function StandardChartPage({ newsData, onManualReplay }: ChartPageProps & { onManualReplay: (startAt?: string) => void }) {
   const queryClient = useQueryClient();
   const mode = window.location.pathname === "/replay-chart" ? "replay" : "dashboard";
   const isReplayRoute = mode === "replay";
@@ -52,6 +61,7 @@ function StandardChartPage({ newsData, onManualReplay }: ChartPageProps & { onMa
   const autoRefreshEnabled = useChartStore((state) => state.autoRefreshEnabled);
   const selected = useChartStore((state) => state.selected);
   const [replayPlaying, setReplayPlaying] = useState(false);
+  const [pickPracticeStart, setPickPracticeStart] = useState(false);
   const [replaySpeedSeconds, setReplaySpeedSeconds] = useState(1);
   const [replayPosition, setReplayPosition] = useState({ key: "", index: 0 });
   const replayIndex = replayPosition.key === windowKey ? replayPosition.index : 0;
@@ -297,6 +307,7 @@ function StandardChartPage({ newsData, onManualReplay }: ChartPageProps & { onMa
         newsData={newsData}
         candleWindow={candleWindow.value}
         onCandleWindowChange={candleWindow.update}
+        onPracticeStart={!isReplayRoute ? () => setPickPracticeStart((current) => !current) : undefined}
       />
       <main className="grid min-h-0 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px]">
         <section className={`grid min-h-0 ${isReplayRoute ? "grid-rows-[auto_auto_minmax(0,1fr)]" : "grid-rows-[auto_minmax(0,1fr)]"}`}>
@@ -317,7 +328,10 @@ function StandardChartPage({ newsData, onManualReplay }: ChartPageProps & { onMa
               onPlayingChange={setReplayPlaying}
               onSpeedChange={setReplaySpeedSeconds}
               onStep={stepReplay}
-              onManualReplay={onManualReplay}
+              onManualReplay={() => {
+                setReplayPlaying(false);
+                setPickPracticeStart((current) => !current);
+              }}
             />
           ) : null}
           {chartQuery.isError && !chartPayload ? (
@@ -329,8 +343,17 @@ function StandardChartPage({ newsData, onManualReplay }: ChartPageProps & { onMa
             </div>
           ) : chartPayload ? (
             <div className="relative min-h-0">
+            {pickPracticeStart ? <div className="absolute left-2 top-2 z-[70] flex flex-wrap items-center gap-2 rounded border border-cyan-600 bg-ink-950 px-2 py-1 text-xs">
+              <span>Click a candle to start Practice</span>
+              <button type="button" className="rounded bg-cyan-700 px-2 py-1" onClick={() => onManualReplay()}>Select date or resume</button>
+              <button type="button" className="px-2 py-1" onClick={() => setPickPracticeStart(false)}>Cancel</button>
+            </div> : null}
             <TradingChart
               payload={chartPayload}
+              onReplayStartPick={pickPracticeStart ? (candle) => {
+                const minutes = timeframe === "H1" ? 60 : timeframe === "M15" ? 15 : 5;
+                onManualReplay(candle.close_time ?? new Date(Date.parse(candle.time) + minutes * 60_000).toISOString());
+              } : undefined}
               viewIdentity={windowKey}
               onLoadOlder={canLoadOlder ? loadOlder : undefined}
               drawings={drawingsQuery.data ?? []}

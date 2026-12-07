@@ -692,7 +692,7 @@ function isHumanZone(zone: PriceZone): boolean {
   return zone.source === "human" || zone.metadata.human_created === true;
 }
 
-function projectedTimeCoordinate(
+export function projectedTimeCoordinate(
   timeScale: ReturnType<IChartApi["timeScale"]>,
   candles: ChartPayload["layers"]["candles"],
   targetTime: ReturnType<typeof toUnixTime>,

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import type { ChartDrawingTool } from "../../types";
 
 type Props = {
+  showOnMobile?: boolean;
   activeTool: ChartDrawingTool;
   onToolChange: (tool: ChartDrawingTool) => void;
   onPreviousDayVolumeProfile: () => void;
@@ -23,7 +24,7 @@ const tools: Array<{ key: ChartDrawingTool; label: string; hotkey: string; icon:
   { key: "copy_price", label: "Copy giá tại điểm click", hotkey: "Alt+C", icon: Copy },
 ];
 
-export function ChartDrawingToolbar({ activeTool, onToolChange, onPreviousDayVolumeProfile, onTodayVolumeProfile }: Props) {
+export function ChartDrawingToolbar({ activeTool, onToolChange, onPreviousDayVolumeProfile, onTodayVolumeProfile, showOnMobile = false }: Props) {
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{ pointerX: number; pointerY: number; x: number; y: number } | null>(null);
   const [position, setPosition] = useState(() => readPosition());
@@ -75,7 +76,7 @@ export function ChartDrawingToolbar({ activeTool, onToolChange, onPreviousDayVol
     <div
       ref={toolbarRef}
       aria-label="Công cụ vẽ chart"
-      className="absolute z-[70] hidden max-w-[calc(100%-16px)] items-center overflow-x-auto rounded-xl border border-white/10 bg-[#202124]/95 p-1.5 text-slate-200 shadow-[0_10px_28px_rgba(0,0,0,0.48)] backdrop-blur-md lg:flex"
+      className={`absolute z-[70] max-w-[calc(100%-16px)] items-center overflow-x-auto rounded-xl border border-white/10 bg-[#202124]/95 p-1.5 text-slate-200 shadow-[0_10px_28px_rgba(0,0,0,0.48)] backdrop-blur-md ${showOnMobile ? "flex" : "hidden lg:flex"}`}
       style={{ left: position.x, top: position.y }}
       onClick={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}

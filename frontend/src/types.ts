@@ -104,6 +104,7 @@ export type AddEntityKind =
 
 export type ChartCandle = {
   time: string;
+  close_time?: string;
   open: number;
   high: number;
   low: number;
@@ -509,6 +510,9 @@ export type ReplayLine = {
   price: number;
   armed_at: string;
   visible_from?: string;
+  visual_start?: string;
+  visual_end?: string;
+  config?: import("./store/lineReactionStore").LineConfig;
   expires_at: string;
   ended_at: string | null;
   state: string;

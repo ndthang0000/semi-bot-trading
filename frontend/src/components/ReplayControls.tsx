@@ -79,7 +79,7 @@ export function ReplayControls({
       {onManualReplay ? (
         <button type="button" onClick={onManualReplay}
           className="h-8 shrink-0 rounded border border-cyan-600/60 bg-cyan-950/40 px-2 text-xs text-cyan-200">
-          Manual Line
+          Practice
         </button>
       ) : null}
       {lineRuns.length ? (

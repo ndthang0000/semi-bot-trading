@@ -318,29 +318,37 @@ trade to focus it on the chart. To keep the HTML reports side by side, use
 a separate `--html-output` name per profile. Reusing an output name overwrites
 that file. Saved runs remain in Trade History.
 
-### Manual Line Replay
+### Practice Replay
 
-On DEV, open **Replay → Manual Line**, choose a start time in UTC, then use
-**+ LONG** or **+ SHORT** and click the chart at the desired price. Use
-**Next M15** to advance the simulation. The chart timeframe can change
-without advancing the simulation. Swing, EMA and the broker-session
-Volume Profile only use candles closed by the current M15 cutoff.
-Historical Volume Profile appears when the underlying M1 history is present.
+Open **Practice** from Realtime or Replay. Click a candle on the chart or use
+**Select date or resume** to choose a UTC start or an existing session. Use
+**Next M15** for one step or **Play** at the selected speed. Switching H1,
+M15 or M5 keeps the same simulation cursor. Swing, EMA and broker-session
+Volume Profile only use candles closed by that cursor.
 
-Choose an Armed Line to move it or extend its expiry. You can also cancel
-an Armed Line, an unsent signal or a pending Limit. A filled position
-continues under its simulated SL/TP. The operator may add a reason to
-each decision. Manual Lines skip the automatic Swing/Fibonacci overlap
-and breakout rules. Trigger, pricing, spread and risk use the Line
-Reaction engine and the profile loaded at the beginning of the session.
+Use the drawing toolbar to add Fibonacci Retracement or Trend-Based Fib
+Extension. Drawings belong to the Practice session and can be read from all
+supported chart timeframes. Use **Vẽ tạm** to keep new drawings only on the
+chart while practising. New drawings in a finished session are temporary by
+default. Use **Add entity → Line Buy / Sell** to place a
+horizontal Draft with two clicks. The first endpoint is on visible history
+and the second sets a future expiry. In **Line Prices**, adjust the Line's
+price, expiry, recovery and order settings, then save and arm the Draft.
+Practice uses Fixed RR with partial and break-even management disabled.
+
+An Armed Line can be edited or cancelled, and an allocated signal or a pending
+Limit can be cancelled before the fill. A filled position continues under its
+simulated SL/TP. Practice skips automatic Swing/Fibonacci overlap and breakout
+rules and uses the Line Reaction engine for triggers, pricing, spread and risk.
 
 The server records decisions after the displayed M15 close. During an
 active run, advancement is forward-only and a Line is eligible to
 trigger on a later candle. **Kết thúc và lưu** freezes the decisions and
 stores the simulated results as a backtest run. Use **Tải báo cáo HTML**
-to export all closed trades and the decision log. After finishing, use
-**Previous M15 / Next M15** to review without editing the session. Open
-positions at the last step are reported separately.
+to export all closed trades and the decision log. **Sessions** lists saved and
+in-progress sessions. In a finished session, use **Previous M15 / Next M15**
+or select a trade to jump to its trigger and inspect the Line. Open positions
+at the last step are reported separately.
 
 ### Line lifecycle in Replay
 

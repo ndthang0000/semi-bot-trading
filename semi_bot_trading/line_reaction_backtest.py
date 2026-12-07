@@ -167,6 +167,7 @@ class LineSimulation:
         self.rng = Random(options.seed)
         self.ny = ZoneInfo("America/New_York")
         self.armed = {}
+        self.drafts = {}
         self.signal = None
         self.order = None
         self.trades = []
@@ -274,9 +275,42 @@ class LineSimulation:
             self.event("signal_reset_session", now, line)
 
     def apply_manual_action(self, now, action, config):
+        if action["kind"] in {"drawing_save", "drawing_delete"}:
+            return
         line_id = action["line_id"]
         kind = action["kind"]
         reason = action.get("reason", "")
+        if kind == "draft":
+            if not dt(action["visual_start"]) <= now < dt(action["visual_end"]):
+                raise ValueError("The first endpoint must be visible and the second must be after the Replay cursor")
+            line = {
+                "id": line_id, "direction": action["direction"], "price": action["price"],
+                "visual_start": action["visual_start"], "visual_end": action["visual_end"],
+                "expires_at": action["visual_end"], "config": config, "manual": True,
+            }
+            self.drafts[line_id] = line
+            self.event("manual_draft", now, line, **self.manual_line_details(line), reason=reason)
+            return
+        draft = self.drafts.get(line_id)
+        if kind == "arm":
+            if draft is None or dt(draft["expires_at"]) <= now:
+                raise ValueError("Only a Draft with a future expiry can be armed")
+            self.drafts.pop(line_id)
+            draft.update(armed_at=now.isoformat(), pivot_at=draft["visual_start"], pivot_price=draft["price"], reason=reason)
+            self.arm(now, draft)
+            return
+        if kind == "save":
+            line = draft or self.armed.get(line_id)
+            if line is None or dt(action["visual_end"]) <= now:
+                raise ValueError("Only a Draft or Armed Line can be saved with a future expiry")
+            if "visual_start" not in line:
+                line["visual_start"] = line["pivot_at"]
+            line.update(price=action["price"], visual_end=action["visual_end"], expires_at=action["visual_end"],
+                        config=action["config"])
+            if draft is None:
+                line.update(armed_at=now.isoformat(), pivot_price=line["price"])
+            self.event("manual_save", now, line, **self.manual_line_details(line), reason=reason)
+            return
         if kind == "add":
             self.arm(now, {
                 "id": line_id, "direction": action["direction"], "price": action["price"],
@@ -287,6 +321,10 @@ class LineSimulation:
             return
         line = self.armed.get(line_id)
         if kind == "cancel":
+            if draft is not None:
+                self.drafts.pop(line_id)
+                self.event("manual_cancelled", now, draft, reason=reason)
+                return
             if line is None and self.signal is not None and self.signal[0]["id"] == line_id:
                 line = self.signal[0]
                 self.signal = None
@@ -306,6 +344,10 @@ class LineSimulation:
         elif kind == "extend":
             line["expires_at"] = (dt(line["expires_at"]) + timedelta(hours=action["hours"])).isoformat()
         self.event(f"manual_{kind}", now, line, expires_at=line["expires_at"], reason=reason)
+
+    @staticmethod
+    def manual_line_details(line):
+        return {key: line[key] for key in ("visual_start", "visual_end", "expires_at", "config")}
 
     def on_signal_close(self, now, candles, atr, h1_atr):
         self.refresh_lines(now)
@@ -559,7 +601,8 @@ def run_line_reaction_backtest(
     if first is None:
         raise ValueError("No M15 candles in the requested interval")
     m15 = load_backtest_candles_between(conn, symbol, "M15", first, last)
-    warmup = load_backtest_candles_before(conn, symbol, "M15", first, line_config.body_period + 15)
+    body_period = max([line_config.body_period, *(action.get("config", {}).get("body_period", 0) for action in manual_actions)])
+    warmup = load_backtest_candles_before(conn, symbol, "M15", first, body_period + 15)
     h1_warmup = load_backtest_candles_before(conn, symbol, "H1", first, 500)
     h1 = h1_warmup + load_backtest_candles_between(conn, symbol, "H1", first, last)
     execution = (m15 if options.execution_timeframe == "M15" else
@@ -620,7 +663,7 @@ def run_line_reaction_backtest(
             sim.arm(cutoff, plans[plan_index], h1_atr)
             plan_index += 1
         if (i := m15_closes.get(cutoff)) is not None:
-            recent = m15_history[max(0, i - line_config.body_period - 14):i + 1]
+            recent = m15_history[max(0, i - body_period - 14):i + 1]
             sim.on_signal_close(cutoff, recent, _atr(recent), h1_atr)
         for action in actions_by_close.get(cutoff, ()):
             sim.apply_manual_action(cutoff, action, manual_config)
