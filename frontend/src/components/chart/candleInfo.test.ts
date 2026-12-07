@@ -12,7 +12,7 @@ const candle: ChartCandle = {
 };
 
 describe("candleMetrics", () => {
-  it("calculates body, wicks, range, and ATR ratio", () => {
+  it("calculates body, wicks, range, recovery, and ATR ratio", () => {
     expect(candleMetrics(candle, 10)).toEqual({
       direction: "bullish",
       range: 25,
@@ -20,6 +20,8 @@ describe("candleMetrics", () => {
       bodyPercent: 60,
       upperWick: 5,
       lowerWick: 5,
+      longRecovery: 20,
+      shortRecovery: 5,
       rangeAtr: 2.5,
     });
   });
@@ -33,6 +35,8 @@ describe("candleMetrics", () => {
       bodyPercent: 0,
       upperWick: 0,
       lowerWick: 0,
+      longRecovery: 0,
+      shortRecovery: 0,
       rangeAtr: null,
     });
   });

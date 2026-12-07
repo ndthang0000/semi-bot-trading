@@ -94,6 +94,8 @@ export function CandleInfoCard({
         <InfoRow label="Lower wick" value={price(metrics.lowerWick)} />
         <InfoRow label={`Range/${atrTimeframe} ATR`} value={metrics.rangeAtr === null ? "--" : `${metrics.rangeAtr.toFixed(2)}x`} />
         <InfoRow label="Volume" value={candle.volume === null ? "--" : candle.volume.toLocaleString("en-US")} />
+        <InfoRow label="Recovery Long" value={price(metrics.longRecovery)} emphasis={metrics.direction === "bullish"} />
+        <InfoRow label="Recovery Short" value={price(metrics.shortRecovery)} emphasis={metrics.direction === "bearish"} />
       </div>
       {canPreviewH1Impulse && onPreviewH1Impulse ? (
         <div className="mt-3 border-t border-ink-700/80 pt-2">

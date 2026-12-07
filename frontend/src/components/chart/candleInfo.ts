@@ -9,6 +9,8 @@ export type CandleMetrics = {
   bodyPercent: number;
   upperWick: number;
   lowerWick: number;
+  longRecovery: number;
+  shortRecovery: number;
   rangeAtr: number | null;
 };
 
@@ -35,6 +37,8 @@ export function candleMetrics(candle: ChartCandle, atr: number | null): CandleMe
     bodyPercent: range > 0 ? body / range * 100 : 0,
     upperWick,
     lowerWick,
+    longRecovery: candle.close - candle.low,
+    shortRecovery: candle.high - candle.close,
     rangeAtr: atr !== null && atr > 0 ? range / atr : null,
   };
 }
