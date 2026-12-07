@@ -318,8 +318,13 @@ def update_account_daily_metric(
         ).fetchone()
         balance_at_midnight = float(existing["balance_at_midnight"]) if existing else balance
         baseline_source = "first_snapshot_fallback"
-    daily_profit = equity - balance_at_midnight
     initial_balance = _resolved_initial_balance(env)
+    if env.account_profile == "ftmo_challenge" and initial_balance and abs(balance_at_midnight) < 0.01:
+        # An account funded today had zero balance at midnight. FTMO uses the
+        # initial capital as the baseline on the first trading day.
+        balance_at_midnight = initial_balance
+        baseline_source = "ftmo_initial_capital"
+    daily_profit = equity - balance_at_midnight
     pct_denominator = initial_balance if initial_balance and initial_balance > 0 else balance_at_midnight
     daily_profit_pct = (daily_profit / pct_denominator * 100.0) if pct_denominator > 0 else None
     conn.execute(

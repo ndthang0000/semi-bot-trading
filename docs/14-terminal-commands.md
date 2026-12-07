@@ -764,7 +764,8 @@ RISK_PER_TRADE_PCT=1.0
 
 `RISK_PER_TRADE_PCT` là mức dùng cho account cá nhân ở tất cả playbook, bao gồm
 Manual AI, H1 Impulse, Quick Order, Line Reaction và Zone Reaction V2. Account
-quỹ vẫn dùng policy riêng `0.75%` cho các playbook này.
+quỹ mặc định dùng policy riêng `0.75%`. Line Reaction trên FTMO dùng
+`RISK_PER_TRADE_PCT` khi được cấu hình rõ trong env của worker.
 
 `MT5_SERVER_UTC_OFFSET_HOURS` normalizes broker-server wall-clock timestamps
 before candles and closed deals are stored as UTC, and converts UTC history

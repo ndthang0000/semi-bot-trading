@@ -62,6 +62,7 @@ from semi_bot_trading.live_worker import (
     sync_closed_positions,
     sync_filled_pending_orders,
     trading_session,
+    update_account_daily_metric,
     validate_live_account_startup,
     zone_reaction_v2_risk_pct,
 )
@@ -3167,6 +3168,19 @@ class TestSecondsUntilNextPoll(unittest.TestCase):
 # ─────────────────────────────────────────────────────────────────────────────
 
 class TestFtmoDailyWindow(unittest.TestCase):
+    def test_first_day_initial_funding_is_not_profit(self):
+        env = _make_env(account_profile="ftmo_challenge", account_label="FTMO 10K", account_initial_balance=10_000)
+        client = MagicMock()
+        client.balance_change_since.return_value = 9_950
+        now = datetime(2026, 12, 7, 5, tzinfo=UTC)
+        with connect(":memory:") as conn:
+            init_db(conn)
+            update_account_daily_metric(conn, env, client, {"balance": 9_950, "equity": 9_900}, now)
+            metric = conn.execute("SELECT * FROM account_daily_metrics").fetchone()
+            self.assertEqual(10_000, metric["balance_at_midnight"])
+            self.assertEqual(-100, metric["daily_profit"])
+            self.assertEqual("ftmo_initial_capital", metric["baseline_source"])
+
     def test_summer_midnight_uses_cest(self):
         day, start = _ftmo_day_window(datetime(2026, 7, 20, 12, tzinfo=UTC), "Europe/Prague")
         self.assertEqual("2026-07-20", day)

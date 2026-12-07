@@ -32,6 +32,9 @@ def process_line_reactions(conn, config, env, client, broker_symbol, now):
         ORDER BY created_at,id""",
         (env.account_label, config.symbol),
     ).fetchall()
+    risk_pct = env.risk_per_trade_pct if env.account_profile == "ftmo_challenge" and env.risk_per_trade_pct is not None else (
+        manual_ai_risk_pct(env.account_profile, env.risk_per_trade_pct)
+    )
     for raw in rows:
         line = row_api(raw)
         idea_id = live_trade_idea_id(line["id"], account_label=env.account_label)
@@ -83,7 +86,7 @@ def process_line_reactions(conn, config, env, client, broker_symbol, now):
         _submit_line_candidate(
             conn, config, env, client, broker_symbol, line, signal, session_close,
             idea_id, now, maybe_execute_candidates,
-            manual_ai_risk_pct(env.account_profile, env.risk_per_trade_pct),
+            risk_pct,
         )
 
 

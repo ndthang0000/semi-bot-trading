@@ -561,6 +561,17 @@ class TestLineIntegration(unittest.TestCase):
         self.assertFalse(json.loads(order["metadata_json"])["partial_take_profit"]["enabled"])
         self.assertEqual("open",self.conn.execute("SELECT status FROM line_reaction_plans").fetchone()["status"])
 
+    def test_ftmo_line_uses_configured_risk(self):
+        from semi_bot_trading.line_reaction_worker import process_line_reactions
+        from tests.test_live_worker import _fake_client, _make_env
+        now = self._seed_triggered()
+        env = _make_env(account_profile="ftmo_challenge", risk_per_trade_pct=1, max_daily_loss_pct=3)
+        with patch("semi_bot_trading.line_reaction_worker.selected_session_end", return_value=now + timedelta(hours=1)), patch(
+            "semi_bot_trading.live_worker.maybe_execute_candidates"
+        ) as execute:
+            process_line_reactions(self.conn, self.config, env, _fake_client(current_price=3000), "XAUUSD", now)
+        self.assertEqual(1, execute.call_args.kwargs["risk_pct_override"])
+
     def test_signal_claim_reserves_the_same_group_for_every_account(self):
         from semi_bot_trading.line_reaction_worker import _claim_line_signal
 
