@@ -63,7 +63,7 @@ interface TradesResponse {
 // ---------------------------------------------------------------------------
 
 const ACCOUNT_TRADES_LIMIT = 1000;
-const DEFAULT_ACCOUNT_LABEL = "Exness Personal";
+const DEFAULT_ACCOUNT_LABEL = "FTMO 10K";
 const ALL_ACCOUNTS = "__all__";
 
 async function fetchAllTrades(accountLabel: string): Promise<TradeOrder[]> {

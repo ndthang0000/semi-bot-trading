@@ -37,15 +37,16 @@ export function groupAccountExecutions(group: TradeReviewGroup): TradeOrder[] {
     .sort(compareRepresentativePriority);
 }
 
-export function filterTradeReviewGroupsByAccount(
+export function filterTradeReviewGroupsByAccounts(
   groups: TradeReviewGroup[],
-  accountLabel: string | null,
+  accountLabels: string[],
 ): TradeReviewGroup[] {
-  if (!accountLabel) return groups;
+  if (accountLabels.length === 0) return groups;
+  const selected = new Set(accountLabels);
 
   return groups.flatMap((group) => {
     const trades = group.trades
-      .filter((trade) => (trade.account_label || "Default") === accountLabel)
+      .filter((trade) => selected.has(trade.account_label || "Default"))
       .sort(compareRepresentativePriority);
     if (trades.length === 0) return [];
     return [{

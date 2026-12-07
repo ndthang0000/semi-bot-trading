@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Camera, Image as ImageIcon, Maximize2, RotateCcw, SlidersHorizontal, Trash2, Upload, Users, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { Camera, ChevronDown, Image as ImageIcon, Maximize2, RotateCcw, SlidersHorizontal, Trash2, Upload, Users, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toPng } from "html-to-image";
 import {
   createTradeReviewAttachment,
@@ -10,8 +10,9 @@ import {
   updateTradeReview,
 } from "../api/chart";
 import { authFetch } from "../api/auth";
+import { fetchAccountLabels } from "../api/accounts";
 import { accountBadgeClass } from "../lib/accountPresentation";
-import { filterTradeReviewGroupsByAccount, groupAccountExecutions, groupTradesForReview } from "../lib/tradeReviewGroups";
+import { filterTradeReviewGroupsByAccounts, groupAccountExecutions, groupTradesForReview } from "../lib/tradeReviewGroups";
 import { isTradeReviewComplete, type WeeklyReviewGateState } from "../lib/weeklyReview";
 import {
   firstTakeProfitPrice,
@@ -38,13 +39,13 @@ type Filters = {
   outcome: string;
   direction: string;
   reviewed: string;
-  account: string;
+  accounts: string[];
   playbook: string;
   status: "all" | TradeLifecycleStatus;
 };
 
 const JOURNAL_FILTERS_STORAGE_KEY = "semi-bot-journal-filters-v2";
-const DEFAULT_FILTERS: Filters = { outcome: "all", direction: "all", reviewed: "all", account: "all", playbook: "all", status: "all" };
+const DEFAULT_FILTERS: Filters = { outcome: "all", direction: "all", reviewed: "all", accounts: [], playbook: "all", status: "all" };
 const STATUS_FILTERS: Array<{ value: "all" | TradeLifecycleStatus; label: string }> = [
   { value: "all", label: "All" },
   { value: "pending", label: "Pending limit" },
@@ -58,7 +59,13 @@ const STATUS_FILTERS: Array<{ value: "all" | TradeLifecycleStatus; label: string
 function readJournalFilters(): Filters {
   try {
     const saved = JSON.parse(localStorage.getItem(JOURNAL_FILTERS_STORAGE_KEY) ?? "null");
-    if (saved && typeof saved === "object") return { ...DEFAULT_FILTERS, ...saved };
+    if (saved && typeof saved === "object") {
+      const { account, accounts, ...rest } = saved;
+      const selected = Array.isArray(accounts)
+        ? accounts.filter((label): label is string => typeof label === "string" && label.length > 0)
+        : typeof account === "string" && account !== "all" && account ? [account] : [];
+      return { ...DEFAULT_FILTERS, ...rest, accounts: selected };
+    }
   } catch {
     // Ignore stale filters from an older Journal version.
   }
@@ -717,10 +724,25 @@ function FilterBar({
   statusCounts: Record<TradeLifecycleStatus, number>;
   onChange: (f: Filters) => void;
 }) {
-  const set = (key: keyof Filters, val: string) => onChange({ ...filters, [key]: val });
+  const accountMenu = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    function dismissAccountMenu(event: PointerEvent) {
+      const menu = accountMenu.current;
+      if (menu?.open && !menu.contains(event.target as Node)) menu.open = false;
+    }
+    window.addEventListener("pointerdown", dismissAccountMenu);
+    return () => window.removeEventListener("pointerdown", dismissAccountMenu);
+  }, []);
+
+  const set = <K extends keyof Filters>(key: K, val: Filters[K]) => onChange({ ...filters, [key]: val });
   const btnCls = (active: boolean) =>
     `rounded px-2 py-1 text-xs transition-colors ${active ? "bg-blue-600/30 text-blue-300 ring-1 ring-blue-500" : "text-slate-500 hover:text-slate-300"}`;
-  const activeCount = Object.entries(filters).filter(([key, value]) => value !== DEFAULT_FILTERS[key as keyof Filters]).length;
+  const { accounts: selectedAccounts, ...otherFilters } = filters;
+  const accountSummary = selectedAccounts.length === 0
+    ? "All accounts"
+    : selectedAccounts.length === 1 ? selectedAccounts[0] : `${selectedAccounts.length} accounts selected`;
+  const activeCount = Number(selectedAccounts.length > 0)
+    + Object.entries(otherFilters).filter(([key, value]) => value !== DEFAULT_FILTERS[key as keyof Filters]).length;
   // Keep the filter bar resilient while Vite swaps component versions during HMR.
   // The production render always provides statusCounts, but an older mounted caller
   // can briefly omit the new prop during a hot update.
@@ -746,21 +768,45 @@ function FilterBar({
 
       <div className="grid gap-3 lg:grid-cols-2 2xl:grid-cols-[minmax(0,0.7fr)_minmax(0,0.8fr)_minmax(0,1.6fr)]">
         <div className="min-w-0">
-          <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-600">Account</div>
-          <div className="flex flex-wrap gap-1.5">
-            <button className={btnCls(filters.account === "all")} onClick={() => set("account", "all")} type="button">All accounts</button>
-            {accounts.map((account) => (
+          <div id="journal-account-label" className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-600">Account</div>
+          <details
+            ref={accountMenu}
+            className="relative"
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || !event.currentTarget.open) return;
+              event.stopPropagation();
+              event.currentTarget.open = false;
+              event.currentTarget.querySelector("summary")?.focus();
+            }}
+          >
+            <summary
+              aria-labelledby="journal-account-label journal-account-selection"
+              className="flex min-h-9 cursor-pointer list-none items-center justify-between gap-2 rounded border border-ink-700 bg-ink-950 px-2.5 text-xs text-slate-200 hover:border-slate-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 [&::-webkit-details-marker]:hidden"
+            >
+              <span id="journal-account-selection" className="truncate">{accountSummary}</span>
+              <ChevronDown size={14} className="shrink-0 text-slate-400" aria-hidden="true" />
+            </summary>
+            <div className="absolute z-30 mt-1 max-h-60 w-full min-w-44 overflow-y-auto rounded border border-ink-700 bg-ink-900 p-1 shadow-lg">
               <button
-                key={account}
-                className={`max-w-48 truncate rounded border px-2 py-1 text-xs font-semibold transition ${accountBadgeClass(account)} ${filters.account === account ? "ring-1 ring-cyan-300" : "opacity-65 hover:opacity-100"}`}
-                onClick={() => set("account", account)}
-                title={account}
+                className={`block min-h-9 w-full rounded px-2 text-left text-xs hover:bg-white/5 ${selectedAccounts.length === 0 ? "text-cyan-200" : "text-slate-300"}`}
+                onClick={() => set("accounts", [])}
                 type="button"
-              >
-                {account}
-              </button>
-            ))}
-          </div>
+              >All accounts</button>
+              {accounts.map((account) => (
+                <label key={account} className="flex min-h-9 cursor-pointer items-center gap-2 rounded px-2 py-1 text-xs text-slate-200 hover:bg-white/5">
+                  <input
+                    className="shrink-0 accent-cyan-400"
+                    type="checkbox"
+                    checked={selectedAccounts.includes(account)}
+                    onChange={(event) => set("accounts", event.currentTarget.checked
+                      ? [...selectedAccounts, account]
+                      : selectedAccounts.filter((label) => label !== account))}
+                  />
+                  <span className="break-words">{account}</span>
+                </label>
+              ))}
+            </div>
+          </details>
         </div>
         <div className="min-w-0">
           <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-600">Playbook</div>
@@ -964,6 +1010,11 @@ export function JournalPage({ weeklyReviewGate }: { weeklyReviewGate?: WeeklyRev
     queryFn: () => fetchTrades(params),
     staleTime: 15_000,
   });
+  const { data: registeredAccounts } = useQuery({
+    queryKey: ["account-labels"],
+    queryFn: fetchAccountLabels,
+    staleTime: 15_000,
+  });
 
   useEffect(() => {
     localStorage.setItem(JOURNAL_FILTERS_STORAGE_KEY, JSON.stringify(filters));
@@ -971,8 +1022,8 @@ export function JournalPage({ weeklyReviewGate }: { weeklyReviewGate?: WeeklyRev
 
   const allGroups = useMemo(() => groupTradesForReview(data?.trades ?? []), [data?.trades]);
   const accountGroups = useMemo(
-    () => filterTradeReviewGroupsByAccount(allGroups, filters.account === "all" ? null : filters.account),
-    [allGroups, filters.account],
+    () => filterTradeReviewGroupsByAccounts(allGroups, filters.accounts),
+    [allGroups, filters.accounts],
   );
   const reviewGateGroupIds = weeklyReviewGate?.dueGroupIds ?? null;
   const baseGroups = useMemo(() => {
@@ -988,8 +1039,12 @@ export function JournalPage({ weeklyReviewGate }: { weeklyReviewGate?: WeeklyRev
     });
   }, [accountGroups, filters.reviewed, reviewGateActive, reviewGateGroupIds, tab]);
   const accounts = useMemo(
-    () => Array.from(new Set((data?.trades ?? []).map((trade) => trade.account_label || "Default"))).sort(),
-    [data?.trades],
+    () => Array.from(new Set([
+      ...(registeredAccounts ?? []),
+      ...(data?.trades ?? []).map((trade) => trade.account_label || "Default"),
+      ...filters.accounts,
+    ])).sort(),
+    [registeredAccounts, data?.trades, filters.accounts],
   );
   const playbooks = useMemo(
     () => Array.from(new Set((data?.trades ?? []).map((trade) => trade.playbook))).sort(),

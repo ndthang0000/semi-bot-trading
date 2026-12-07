@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TradeOrder, TradeReview } from "../types";
 import {
-  filterTradeReviewGroupsByAccount,
+  filterTradeReviewGroupsByAccounts,
   groupAccountExecutions,
   groupTradesForReview,
   tradeReviewGroupId,
@@ -68,7 +68,7 @@ describe("trade review groups", () => {
     ftmo.review = review(ftmo.id);
     const groups = groupTradesForReview([exness, ftmo]);
 
-    const filtered = filterTradeReviewGroupsByAccount(groups, "Exness Personal");
+    const filtered = filterTradeReviewGroupsByAccounts(groups, ["Exness Personal"]);
 
     expect(filtered).toHaveLength(1);
     expect(filtered[0].representative.id).toBe("exness");
@@ -76,6 +76,21 @@ describe("trade review groups", () => {
     expect(filtered[0].trades.map((item) => item.id)).toEqual(["exness"]);
     expect(filtered[0].review?.trade_order_id).toBe("ftmo");
     expect(filtered[0].representative.review?.trade_order_id).toBe("ftmo");
+  });
+
+  it("keeps executions from any selected account without duplicating the group", () => {
+    const groups = groupTradesForReview([
+      trade("other", "FTMO 100K 2-Step", "setup-1"),
+      trade("exness", "Exness Personal", "setup-1"),
+      trade("ftmo", "FTMO 10K", "setup-1"),
+      trade("unrelated", "FTMO 100K 2-Step", "setup-2"),
+    ]);
+
+    const filtered = filterTradeReviewGroupsByAccounts(groups, ["Exness Personal", "FTMO 10K"]);
+
+    expect(filtered).toHaveLength(1);
+    expect(filtered[0].trades.map((item) => item.id)).toEqual(["ftmo", "exness"]);
+    expect(filterTradeReviewGroupsByAccounts(groups, [])).toBe(groups);
   });
 
   it("keeps orders without a verified group identity separate", () => {
