@@ -117,12 +117,25 @@ is the source used by the Line Detail UI for names and UTC times.
 ## Entry, SL and expiry
 
 ATR period 14, M15/H1 closed data snapshotted at trigger.
-Structural SL = low - 0.1 ATR M15 (long), high + 0.1 ATR M15 (short).
-In either Price mode, `Dis = 0` requests Market and a positive value requests
-Limit. In Average Body mode, a zero effective discount requests Market. A
-positive manual discount sets the minimum distance from the frozen trigger close.
+In the default `prior_m15_extreme` mode, LONG uses the lowest low of the four closed M15 candles
+before the trigger minus the M15 ATR buffer (default 0.1 ATR). For SHORT,
+it is the highest high of those four candles plus the buffer. The trigger
+candle still determines recovery. It is excluded from the SL lookback.
+This mode needs all four preceding candles. Uncheck the SL option on a Draft
+or Armed Line to use `trigger_wick`, which anchors the stop to the trigger
+candle low for LONG or high for SHORT, plus the same outward ATR buffer.
+Both modes store the selected price and time in `stop_anchor`.
+On Bid candles, a short closes at Ask, so pricing adds the observed spread
+to the short structural SL before evaluating the distance limits. Long
+stops use the Bid level directly. The backtest uses its configured quote basis
+and simulated spread for the same conversion. Trade metadata records the
+conversion as `stop_quote_offset`.
+In either Price mode, `Dis = 0` initially requests Market and a positive value
+requests Limit. In Average Body mode, a zero effective discount initially
+requests Market. A positive manual discount sets the minimum distance from
+the frozen trigger close.
 
-Only Average Body mode enables automatic discounting from 3× recovery. Recovery size is close-low
+Only Average Body mode enables recovery-based automatic discounting from 3× recovery. Recovery size is close-low
 for long and high-close for short. Retracement starts at 20% for 3x, increases
 10 percentage points per additional recovery ratio, and is capped at 45%.
 Automatic offset is recovery size multiplied by that retracement, with no ATR
@@ -131,25 +144,30 @@ cap. Effective offset is the larger of the manual and automatic offsets. Limit
 expressed in price units, not points/pips, and does not follow the later broker
 quote.
 
-Final distance = max(min_stop_price, min(distance from final entry to wick SL,
-configured Max SL / ATR H1)). The default maximum is 1.0 ATR H1; the UI still
-allows adjustment up to 1.2.
-The default min_stop_price is 8 price units, applied after the ATR cap and final
-market/limit entry calculation. This floor takes precedence when the ATR cap
-is below 8. TP, wave feasibility, lot sizing and BE thresholds use the widened
-distance; account risk remains unchanged. Metadata records the distance before
-and after the floor and the additional buffer. Existing filled/pending orders
-are not retroactively widened.
-SL can therefore lie inside the trigger wick, recorded as atr_cap metadata.
-Invalid-side limit, crossed structural stop or nonpositive risk: no order.
+Max SL defaults to and is capped at 1.0 ATR H1. Older settings such as 1.2
+are treated as 1.0 when pricing new orders.
+If the entry would require a wider stop, keep the structural SL and use a
+retracement Limit: `SL + Max SL` for LONG and `SL - Max SL` for SHORT.
+A Market request can therefore become a Limit in any recovery mode. The
+worker keeps the Limit intent during execution retries. If the quote has
+already reached the intended Limit, it skips sending on that iteration.
+Existing limits that already fit Max SL keep their entry.
+
+Min SL defaults to 0.618 ATR H1. Both limits use the H1 ATR frozen at the
+signal close. It can widen a short distance outward
+from the structural SL. If Max SL is below Min SL, or the Limit is invalid for the
+broker quote or structural SL, no order is sent. TP, wave feasibility, lot
+sizing and BE thresholds use the resulting distance. Previously sent orders
+keep their original geometry.
 Reprice before sizing with this formula; don't use generic adverse-drift SL shifts.
 The frozen trade metadata records manual, automatic and effective offsets,
 recovery ratio/size and the retracement fraction for later analysis.
-The worker rechecks the selected session, spread and Market stop geometry
-before sending. The DEV guard honors the configured stop floor when it exceeds
-the ATR cap and still rejects excess quote drift. LIVE at commit `1f1bca8` can
-reject that case with `Line market moved outside validated SL geometry`.
-Actual fills can slip.
+The worker rounds Limit, SL and TP prices to the broker's tick size before
+sizing. Before sending it rechecks the selected session, spread and stop
+distance. A Market order uses the last approved quote and is skipped if that
+quote increases the distance to SL beyond the distance used for sizing.
+The worker also rechecks that a Max SL retracement Limit is still pending at
+the current quote. Actual broker fills can slip.
 
 A pending Limit expires at the earliest of Line expiry, the signal close plus
 pending TTL (default 60 minutes), or the end of its contiguous selected session.
@@ -349,6 +367,9 @@ to export all closed trades and the decision log. **Sessions** lists saved and
 in-progress sessions. In a finished session, use **Previous M15 / Next M15**
 or select a trade to jump to its trigger and inspect the Line. Open positions
 at the last step are reported separately.
+Older in-progress sessions require confirmation to recalculate with the current
+pricing rules. The saved actions and drawings carry over. Finished sessions
+retain their saved results.
 
 ### Line lifecycle in Replay
 

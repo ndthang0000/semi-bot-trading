@@ -157,7 +157,7 @@ class TestLineReactionBacktest(unittest.TestCase):
         sim = LineSimulation(SimulationOptions(0.3), [])
         line = plan(now, LineConfig(recovery_mode="session_price", risk_reward=2.5, limit_offset=2))
         sim.signal = line, {"signal_close_time": now.isoformat(), "reference_price": 110,
-                            "structural_stop": 100, "max_distance": 10}
+                            "structural_stop": 100, "h1_atr": 10}
         for i, low in enumerate((107.8, 107.6)):
             opened = now + timedelta(minutes=i)
             bar = candle(opened, 1, low=low, high=145)
@@ -168,11 +168,27 @@ class TestLineReactionBacktest(unittest.TestCase):
         self.assertEqual(sim.counts["ambiguous_bar"], 1)
         self.assertFalse(sim.trades)
 
+    def test_short_stop_uses_same_quote_basis_as_simulated_ask_exit(self):
+        now = MONDAY + timedelta(hours=8)
+        for basis, expected_offset in (("bid", 0.70), ("mid", 0.35)):
+            with self.subTest(basis=basis):
+                sim = LineSimulation(SimulationOptions(0.70, ohlc_basis=basis), [])
+                line = {**plan(now), "direction": "short"}
+                sim.signal = line, {"signal_close_time": now.isoformat(), "reference_price": 110,
+                                    "structural_stop": 120.50, "h1_atr": 16}
+                sim.send(now, 110, 0.70)
+                self.assertAlmostEqual(sim.order.levels["stop_loss"], 120.50 + expected_offset)
+                opened = now + timedelta(minutes=1)
+                sim.on_execution_bar(candle(opened, 1, opening=110, low=109, high=120.40),
+                                     opened, opened + timedelta(minutes=1))
+                self.assertIsNotNone(sim.order)
+                self.assertFalse(sim.trades)
+
     def test_minimum_lot_cannot_exceed_simulated_budget(self):
         now = MONDAY + timedelta(hours=8)
         sim = LineSimulation(SimulationOptions(0.3, initial_balance=200, daily_loss_pct=5), [])
         sim.signal = plan(now), {"signal_close_time": now.isoformat(), "reference_price": 110,
-                                 "structural_stop": 100, "max_distance": 12}
+                                 "structural_stop": 100, "h1_atr": 12}
         sim.send(now, 110, 0.3)
         self.assertIsNone(sim.order)
         self.assertEqual(sim.counts["entry_gate_min_lot_attempts"], 1)
@@ -233,7 +249,7 @@ class TestLineReactionBacktest(unittest.TestCase):
         trigger_at = now + timedelta(hours=2)
         pending = plan(trigger_at, LineConfig(recovery_mode="session_price", risk_reward=2.5, limit_offset=2))
         sim.signal = pending, {"signal_close_time": trigger_at.isoformat(), "reference_price": 110,
-                               "structural_stop": 100, "max_distance": 10}
+                               "structural_stop": 100, "h1_atr": 10}
         sim.send(trigger_at, 110, 0.3)
         self.assertIsNotNone(sim.order)
         self.assertIsNone(sim.order.entry)
@@ -275,7 +291,34 @@ class TestLineReactionBacktest(unittest.TestCase):
         disabled.invalidate_breakouts(later, close=80, h1_atr=20)
         self.assertEqual(set(disabled.armed), {"line", "duplicate"})
 
-    def test_market_floor_can_exceed_atr_cap_but_additional_drift_is_rejected(self):
-        validate_line_market_stop(3000, 2992, 1, 6, 8)
+    def test_market_rejects_disjoint_floor_and_cap_and_excess_drift(self):
+        with self.assertRaisesRegex(ValueError, "Max SL is below Min SL"):
+            validate_line_market_stop(3000, 2992, 1, 6, 8)
+        validate_line_market_stop(3000, 2992, 1, 8, 8)
         with self.assertRaisesRegex(ValueError, "outside validated SL geometry"):
-            validate_line_market_stop(3000.01, 2992, 1, 6, 8)
+            validate_line_market_stop(3000.01, 2992, 1, 8, 8)
+
+    def test_market_signal_over_max_sl_waits_for_limit_before_filling(self):
+        now = MONDAY + timedelta(hours=8)
+        sim = LineSimulation(SimulationOptions(0.30), [])
+        sim.signal = plan(now), {"signal_close_time": now.isoformat(), "reference_price": 120,
+                                 "structural_stop": 100, "h1_atr": 15}
+        sim.on_execution_bar(candle(now, 1, opening=120, low=116, high=121), now, now + timedelta(minutes=1))
+        self.assertIsNone(sim.order.entry)
+        self.assertEqual(115, sim.order.levels["entry"])
+        self.assertEqual(100, sim.order.levels["stop_loss"])
+        opened = now + timedelta(minutes=1)
+        sim.on_execution_bar(candle(opened, 1, opening=116, low=114, high=117), opened, opened + timedelta(minutes=1))
+        self.assertEqual(115, sim.order.entry)
+
+    def test_max_sl_limit_survives_minimum_lot_gate(self):
+        now = MONDAY + timedelta(hours=8)
+        sim = LineSimulation(SimulationOptions(0.30, initial_balance=1000), [])
+        sim.signal = plan(now), {"signal_close_time": now.isoformat(), "reference_price": 120,
+                                 "structural_stop": 100, "h1_atr": 15}
+        sim.send(now, 120, 0.30)
+        self.assertIsNone(sim.order)
+        self.assertEqual(115, sim.signal[1]["max_sl_limit"])
+        sim.send(now + timedelta(minutes=1), 109.50, 0.30)
+        self.assertIsNone(sim.order)
+        self.assertEqual(1, sim.counts["entry_gate_geometry_attempts"])

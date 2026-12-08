@@ -225,6 +225,11 @@ def register_line_routes(app, config, require_auth):
                     raise HTTPException(409, "A retired account cannot arm this Line")
                 if any(row["status"] != "draft" or dt(row["expires_at"]) <= now for row in rows):
                     raise HTTPException(409, "Only an unexpired Draft can be armed")
+                try:
+                    for row in rows:
+                        LineConfig.model_validate_json(row["config_json"]).validate_stop_limits()
+                except ValueError as exc:
+                    raise HTTPException(422, str(exc)) from exc
                 conn.execute("""UPDATE line_reaction_plans SET status='armed',armed_at=?,updated_at=?
                     WHERE (client_group_id=? OR id=?) AND removed_at IS NULL""",
                     (now.isoformat(), now.isoformat(), group_id, group_id))

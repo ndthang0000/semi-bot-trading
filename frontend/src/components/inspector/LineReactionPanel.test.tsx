@@ -31,6 +31,11 @@ it("saving a drawn line creates an inert draft and requires a separate arm actio
         expires_at: new Date(Date.now()+3600000).toISOString(), armed_at: null, signal: null }];
       return new Response(JSON.stringify(plans[0]));
     }
+    if (init?.method === "PATCH") {
+      const body = JSON.parse(String(init.body));
+      plans = [{ ...plans[0], ...body, updated_at: new Date().toISOString() }];
+      return new Response(JSON.stringify(plans[0]));
+    }
     return new Response(JSON.stringify({ plans, sessions }));
   });
   container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container);
@@ -44,13 +49,24 @@ it("saving a drawn line creates an inert draft and requires a separate arm actio
     client_request_id:"request-1234",
     config:{recovery_mode:"session_price", recovery_price:8, recovery_ratio:2, max_stop_h1_atr:1,
       recovery_price_by_session:{asian:8, london:7, london_ny:12, new_york:10},
-      partial_enabled:false, limit_offset:0, limit_ttl_minutes:60,
+      partial_enabled:false, limit_offset:0, limit_ttl_minutes:60, stop_mode:"prior_m15_extreme",
       trade_sessions:["asian", "london", "london_ny", "new_york"]},
   });
   expect(JSON.parse(String(posts[0][1]?.body)).account_labels).not.toContain("Paused");
   expect(container.textContent).toContain("Pausedoffline");
   expect(container.textContent).toContain("Save Arm Delete");
   expect(useLineReactionStore.getState().draft).toBeNull();
+  const stopMode = Array.from(container.querySelectorAll("label"))
+    .find(label => label.textContent?.startsWith("SL theo cực trị 4 nến"))?.querySelector("input");
+  expect(stopMode?.checked).toBe(true);
+  const arm = Array.from(container.querySelectorAll("button")).find(button => button.textContent?.trim() === "Arm");
+  await act(async () => stopMode?.click());
+  expect(arm?.disabled).toBe(true);
+  const save = Array.from(container.querySelectorAll("button")).find(button => button.textContent?.trim() === "Save");
+  await act(async () => save?.click());
+  const patchCall = vi.mocked(authFetch).mock.calls.find(([, options]) => options?.method === "PATCH");
+  expect(JSON.parse(String(patchCall?.[1]?.body)).config.stop_mode).toBe("trigger_wick");
+  expect(stopMode?.checked).toBe(false);
 });
 
 it("sorts line cards from highest to lowest price and distinguishes Draft from Armed", async () => {
@@ -81,7 +97,7 @@ it("allows arming when backend config has the same values in a different key ord
   const config = {
     recovery_ratio:2, recovery_mode:"session_price" as const, recovery_price:8,
     recovery_price_by_session:{asian:8, london:7, london_ny:12, new_york:10},
-    body_period:20, stop_buffer_atr:0.1, max_stop_h1_atr:1, min_stop_price:8,
+    body_period:20, stop_buffer_atr:0.1, max_stop_h1_atr:1, min_stop_h1_atr:0.618,
     limit_offset:0, limit_ttl_minutes:30, risk_reward:2, target_mode:"fixed_rr",
     partial_enabled:false, partial_trigger_r:1, partial_fraction:0,
     trade_sessions:["asian", "london", "london_ny", "new_york"],
@@ -108,7 +124,7 @@ it("allows arming when backend config has the same values in a different key ord
 });
 
 it("saves a 1.25R break-even configuration on an armed line", async () => {
-  const config = { recovery_ratio:2, body_period:20, stop_buffer_atr:0.1, max_stop_h1_atr:1.2,
+  const config = { recovery_ratio:2, body_period:20, stop_buffer_atr:0.1, max_stop_h1_atr:1,
     limit_offset:5, limit_ttl_minutes:120, risk_reward:2, target_mode:"fixed_rr",
     partial_enabled:true, partial_trigger_r:1, partial_fraction:0, trade_sessions:["london"] };
   const plan = { id:"armed-line", account_label:"Fund", account_labels:["Fund"],
@@ -167,7 +183,7 @@ it("saves a 1.25R break-even configuration on an armed line", async () => {
 });
 
 it("shows the API error in a toast when saving fails", async () => {
-  const config = { recovery_ratio:2, body_period:20, stop_buffer_atr:0.1, max_stop_h1_atr:1.2,
+  const config = { recovery_ratio:2, body_period:20, stop_buffer_atr:0.1, max_stop_h1_atr:1,
     limit_offset:5, limit_ttl_minutes:120, risk_reward:2, target_mode:"fixed_rr",
     partial_enabled:false, partial_trigger_r:1, partial_fraction:0.4, trade_sessions:["london"] };
   const plan = { id:"failed-save", account_label:"Fund", account_labels:["Fund"],

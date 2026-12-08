@@ -12,7 +12,7 @@ const defaults: Config = {
   recovery_mode: "session_price", recovery_price: 8,
   recovery_price_by_session: sessionRecoveryDefaults,
   recovery_ratio: 2, body_period: 20, stop_buffer_atr: 0.1, max_stop_h1_atr: 1.0,
-  min_stop_price: 8,
+  stop_mode: "prior_m15_extreme", min_stop_h1_atr: 0.618,
   limit_offset: 0, limit_ttl_minutes: 60, risk_reward: 2, target_mode: "fixed_rr",
   partial_enabled: false, partial_trigger_r: 1, partial_fraction: 0,
   trade_sessions: Object.keys(sessionRecoveryDefaults),
@@ -128,7 +128,11 @@ export function LineReactionPanel({ symbol, showToast }: {
     .filter(plan => !["cancelled", "expired", "closed", "failed"].includes(plan.status))
     .sort((left, right) => right.price - left.price);
   const selectedDirty = Boolean(selected && (
-    stableJson(config) !== stableJson(selected.config) ||
+    stableJson(config) !== stableJson({
+      ...selected.config,
+      stop_mode: selected.config.stop_mode ?? defaults.stop_mode,
+      min_stop_h1_atr: selected.config.min_stop_h1_atr ?? defaults.min_stop_h1_atr,
+    }) ||
     JSON.stringify(sorted(selectedAccounts)) !== JSON.stringify(sorted(planAccounts(selected)))
   ));
   const toggleAccount = (label: string) => setSelectedAccounts(current =>
@@ -224,7 +228,7 @@ export function LineReactionPanel({ symbol, showToast }: {
           <p className="mt-1 text-[10px] text-slate-500">{new Date(selected.expires_at).toLocaleString()}</p>
         </div>
         <LineReactionSettings config={config} setConfig={setConfig} sessions={sessions} showToast={showToast} />
-        <p className="text-[11px] text-slate-400">Risk theo cấu hình từng tài khoản. Một lệnh đồng thời/account. SL bị cap có thể nằm trong râu. Wave thiếu dữ liệu hoặc dưới 2R sẽ không vào lệnh.</p>
+        <p className="text-[11px] text-slate-400">Risk theo cấu hình từng tài khoản. Một lệnh đồng thời/account. Wave thiếu dữ liệu hoặc dưới 2R sẽ không vào lệnh.</p>
         <div className="grid grid-cols-3 gap-2">
           <button disabled={busy || selectedAccounts.length === 0} className="flex items-center justify-center gap-1 rounded bg-cyan-700 p-2 text-xs disabled:opacity-40"><Save size={14} /> Save</button>
           <button type="button" disabled={busy || selected.status === "armed" || selectedDirty} title={selected.status === "armed" ? "Setup đã Armed; bạn vẫn có thể chỉnh và Save" : "Lưu thay đổi Draft trước khi Arm"} className="flex items-center justify-center gap-1 rounded bg-emerald-700/80 p-2 text-xs disabled:opacity-40" onClick={() => void act(() => armLineReaction(selected.id), { successMessage: "Đã Arm Line Reaction.", errorPrefix: "Không thể Arm Line" })}><ShieldCheck size={14} /> {selected.status === "armed" ? "Armed" : "Arm"}</button>

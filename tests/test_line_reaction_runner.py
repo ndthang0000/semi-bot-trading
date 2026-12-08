@@ -43,7 +43,7 @@ class LineReactionRunnerTest(unittest.TestCase):
             "config": {
                 "recovery_mode": "session_price", "recovery_price": None, "recovery_price_by_session": None,
                 "recovery_ratio": None, "body_period": None, "stop_buffer_atr": 0.1, "max_stop_h1_atr": 1,
-                "min_stop_price": 8, "limit_offset": 0, "limit_ttl_minutes": 60, "risk_reward": 1.5,
+                "min_stop_h1_atr": 0.618, "limit_offset": 0, "limit_ttl_minutes": 60, "risk_reward": 1.5,
                 "target_mode": "fixed_rr", "trade_sessions": ["london"],
             },
         }

@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .line_reaction import LineConfig
 
@@ -113,12 +113,19 @@ class LineProposalConfig(BaseModel):
     body_period: int | None
     stop_buffer_atr: float
     max_stop_h1_atr: float
-    min_stop_price: float
+    min_stop_h1_atr: float
     limit_offset: float
     limit_ttl_minutes: int
     risk_reward: float
     target_mode: Literal["fixed_rr", "wave_safe", "wave_base"]
     trade_sessions: list[Literal["asian", "london", "london_ny", "new_york", "off_hours"]]
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_legacy_stop_floor(cls, value):
+        if isinstance(value, dict) and "min_stop_price" in value:
+            return {"min_stop_h1_atr": LineConfig().min_stop_h1_atr, **LineConfig.normalize_legacy_stop_limits(value)}
+        return value
 
 
 class LineProposal(BaseModel):

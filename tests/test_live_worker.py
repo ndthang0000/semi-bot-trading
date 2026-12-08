@@ -204,6 +204,7 @@ def _fake_client(
     ]
     client.get_closed_deal_for_position.return_value = closed_deal
     client.get_symbol_contract_size.return_value = contract_size
+    client.get_symbol_trade_info.return_value = {}
     client.close_partial_position.return_value = {"order": "partial-order", "deal": "partial-deal", "price": current_price, "retcode": 10009}
     client.modify_position_sltp.return_value = {"order": "modify-order", "retcode": 10009}
     return client

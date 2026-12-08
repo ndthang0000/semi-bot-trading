@@ -23,10 +23,11 @@ from .replay_chart import build_realtime_replay_payload
 from .trading_sessions import session_catalog_api
 from .volume_profile import (
     VOLUME_PROFILE_SESSION_LOOKBACK_BARS, VolumeProfileError, broker_day_session_opens,
-    calculate_fixed_range_profile, previous_broker_day_range,
+    calculate_fixed_range_profile, instrument_tick_size, previous_broker_day_range,
 )
 
 MAX_REPLAY_STEPS = 10_000
+PRACTICE_PRICING_VERSION = 2
 
 
 class StartReplay(BaseModel):
@@ -60,6 +61,8 @@ class ChangeReplay(BaseModel):
             raise ValueError("Choose both Line endpoints")
         if self.kind == "save" and (self.config is None or self.price is None or self.visual_end is None):
             raise ValueError("Set the Line price, configuration and expiry")
+        if self.config is not None:
+            self.config.validate_stop_limits()
         if self.config is not None and (self.config.target_mode != "fixed_rr" or self.config.partial_enabled):
             raise ValueError("Practice uses Fixed RR and has partial/BE disabled")
         return self
@@ -95,8 +98,20 @@ def load_manual_profile(path, app_config):
     })
     if line_config.target_mode != "fixed_rr" or line_config.partial_enabled:
         raise ValueError("Manual Replay requires fixed RR with partial/BE disabled")
+    line_config.validate_stop_limits()
     swing = SwingLineSettings.model_validate(data.get("swing", {}))
     return {"execution": asdict(options), "line": line_config.model_dump(mode="json"), "expiry_hours": swing.expiry_hours}
+
+
+def require_practice_pricing_upgrade(session):
+    if not session["finished"] and json.loads(session["profile_json"]).get("pricing_version") != PRACTICE_PRICING_VERSION:
+        raise HTTPException(409, "Phiên này dùng quy tắc đặt lệnh cũ. Nâng cấp để tính lại giao dịch theo quy tắc mới.")
+
+
+def pin_practice_pricing(conn, symbol, profile):
+    profile["pricing_version"] = PRACTICE_PRICING_VERSION
+    if profile["execution"].get("price_tick_size") is None:
+        profile["execution"]["price_tick_size"] = instrument_tick_size(conn, symbol)[0]
 
 
 def simulate_session(conn, config, session):
@@ -150,7 +165,7 @@ def session_snapshot(session, result, events):
         "cursor_at": session["cursor_at"], "revision": session["revision"], "finished": bool(session["finished"]),
         "run_id": session["run_id"], "default_expiry_hours": json.loads(session["profile_json"])["expiry_hours"],
         "lines": project_backtest_lines(events, session["started_at"], session["cursor_at"], trades),
-        "default_config": json.loads(session["profile_json"])["line"],
+        "default_config": LineConfig.model_validate(json.loads(session["profile_json"])["line"]).model_dump(mode="json"),
         "line_sessions": session_catalog_api(),
         "trades": trades, "closed_count": len(result.trades), "total_r": sum(trade.pnl_r for trade in result.trades),
         "open_at_end": result.diagnostics["open_at_end"], "pending_at_end": result.diagnostics["pending_at_end"],
@@ -202,8 +217,10 @@ def install_manual_replay_routes(app, config, config_path, require_auth):
         with closing(connect(config.database)) as conn, conn:
             init_db(conn)
             return {"sessions": [dict(row) for row in conn.execute(
-                """SELECT id, symbol, started_at, cursor_at, finished
-                   FROM manual_line_replays WHERE owner=? ORDER BY rowid DESC LIMIT 100""", (owner,),
+                """SELECT id, symbol, started_at, cursor_at, finished,
+                          (finished = 0 AND COALESCE(json_extract(profile_json, '$.pricing_version'), 0) != ?) AS needs_upgrade
+                   FROM manual_line_replays WHERE owner=? ORDER BY rowid DESC LIMIT 100""",
+                (PRACTICE_PRICING_VERSION, owner),
             )]}
 
     @app.post(prefix)
@@ -218,6 +235,7 @@ def install_manual_replay_routes(app, config, config_path, require_auth):
                 raise HTTPException(422, "Không có nến M15 đã đóng trước mốc này")
             try:
                 profile = load_manual_profile(profile_path, config)
+                pin_practice_pricing(conn, config.symbol, profile)
             except (OSError, ValueError, TypeError) as exc:
                 raise HTTPException(422, f"Không đọc được profile backtest {profile_path.name}: {exc}") from exc
             identifier = f"manual-replay-{uuid4().hex}"
@@ -236,7 +254,28 @@ def install_manual_replay_routes(app, config, config_path, require_auth):
             if session["finished"]:
                 snapshot = json.loads(session["final_snapshot_json"])
                 return {**snapshot, "run_id": session["run_id"]}
+            require_practice_pricing_upgrade(session)
             return session_snapshot(session, *simulate_session(conn, config, session))
+
+    @app.post(prefix + "/{session_id}/upgrade")
+    def upgrade_practice_pricing(session_id: str, owner: str = Depends(require_auth)):
+        with closing(connect(config.database)) as conn, conn:
+            init_db(conn)
+            conn.execute("BEGIN IMMEDIATE")
+            session = get_session(conn, session_id, owner)
+            if session["finished"]:
+                raise HTTPException(409, "Kết quả của phiên đã kết thúc đã được lưu.")
+            profile = json.loads(session["profile_json"])
+            if profile.get("pricing_version") != PRACTICE_PRICING_VERSION:
+                pin_practice_pricing(conn, session["symbol"], profile)
+                session["profile_json"] = json.dumps(profile)
+                session["revision"] += 1
+                conn.execute("UPDATE manual_line_replays SET profile_json=?, revision=? WHERE id=?",
+                             (session["profile_json"], session["revision"], session_id))
+            try:
+                return session_snapshot(session, *simulate_session(conn, config, session))
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
 
     @app.post(prefix + "/{session_id}/actions")
     def apply_replay_action(session_id: str, body: ChangeReplay, owner: str = Depends(require_auth)):
@@ -244,6 +283,7 @@ def install_manual_replay_routes(app, config, config_path, require_auth):
             init_db(conn)
             conn.execute("BEGIN IMMEDIATE")
             session = get_session(conn, session_id, owner)
+            require_practice_pricing_upgrade(session)
             if session["finished"] or session["revision"] != body.revision:
                 raise HTTPException(409, "Phiên đã thay đổi. Tải lại trạng thái trước khi tiếp tục.")
             actions = json.loads(session["actions_json"])
@@ -295,6 +335,7 @@ def install_manual_replay_routes(app, config, config_path, require_auth):
         with closing(connect(config.database)) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             session = get_session(conn, session_id, owner)
+            require_practice_pricing_upgrade(session)
             if session["finished"] or session["revision"] != body.revision:
                 raise HTTPException(409, "Practice session changed. Reload before editing.")
             cursor = session["cursor_at"]
@@ -344,6 +385,7 @@ def install_manual_replay_routes(app, config, config_path, require_auth):
             init_db(conn)
             conn.execute("BEGIN")
             session = get_session(conn, session_id, owner)
+            require_practice_pricing_upgrade(session)
             cursor, symbol = session["cursor_at"], session["symbol"]
             if review_at is not None:
                 cursor = review_at.astimezone(UTC).isoformat()

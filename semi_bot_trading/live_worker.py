@@ -2894,7 +2894,12 @@ def maybe_execute_candidates(
         )
         return
     try:
+        line_signal = candidate["metadata"]["line_signal"] if candidate.get("playbook") == "line_reaction_v1" else None
         pricing_plan = build_execution_pricing_plan(client, broker_symbol, candidate, env.max_entry_drift_price)
+        if line_signal is not None:
+            from .line_reaction_worker import persist_max_sl_limit
+            if not persist_max_sl_limit(conn, candidate["id"], line_signal, candidate["metadata"]["line_signal"]):
+                return
     except Exception as exc:
         queue_alert(
             conn,
@@ -3474,10 +3479,16 @@ def build_execution_pricing_plan(
         )
     if candidate.get("playbook") == "line_reaction_v1":
         from .line_reaction import price_line
+        from .line_reaction_worker import line_broker_tick_size
         meta = candidate["metadata"]
         line = {"id": candidate["id"], "price": meta["line_price"],
                 "direction": direction, "config": meta["line_config"], "expires_at": candidate["expires_at"]}
-        levels = price_line(line, meta["line_signal"], current_price, meta["line_signal"].get("wave_metrics"))
+        stop_quote_offset = client.get_current_spread(broker_symbol) if side == "sell" else 0.0
+        levels = price_line(
+            line, meta["line_signal"], current_price, meta["line_signal"].get("wave_metrics"),
+            stop_quote_offset=stop_quote_offset,
+            tick_size=line_broker_tick_size(client, broker_symbol),
+        )
         candidate.update(levels)
         return ExecutionPricingPlan(
             order_type=levels["metadata"]["order_type"], entry_price=levels["entry"],
@@ -3726,6 +3737,7 @@ def execute_candidate(
             )
             conn.commit()
             return
+        approved_market_quote = None
         if candidate.get("playbook") == "line_reaction_v1":
             from .line_reaction import dt as line_dt
             line_row = conn.execute("SELECT status FROM line_reaction_plans WHERE id=?", (candidate["id"],)).fetchone()
@@ -3749,8 +3761,15 @@ def execute_candidate(
                 quote_entry = client.current_price_for_side(broker_symbol, side)
                 validate_line_market_stop(
                     quote_entry, exec_stop, 1 if side == "buy" else -1,
-                    float(signal["max_distance"]), float(candidate["metadata"]["line_config"]["min_stop_price"]),
+                    float(signal["max_distance"]), float(candidate["metadata"]["stop_distance_floor"]["minimum"]),
                 )
+                if (quote_entry - exec_entry) * (1 if side == "buy" else -1) > 1e-8:
+                    raise ValueError("Line market quote moved beyond the entry used to size risk")
+                approved_market_quote = quote_entry
+            elif candidate["metadata"].get("entry_discount", {}).get("source") == "atr_cap_limit":
+                quote_entry = client.current_price_for_side(broker_symbol, side)
+                if (quote_entry - exec_entry) * (1 if side == "buy" else -1) <= 0:
+                    raise ValueError("Max SL retracement limit was already reached before sending")
         if candidate.get("playbook") == "line_reaction_v1" and exec_order_type == "market":
             if env.max_spread_price > 0 and client.get_current_spread(broker_symbol) > env.max_spread_price:
                 raise ValueError("Line Reaction market spread exceeds MAX_SPREAD_PRICE")
@@ -3764,6 +3783,7 @@ def execute_candidate(
             magic=env.mt5_magic,
             entry_price=exec_entry if exec_order_type == "limit" else None,
             expires_at=pricing_plan.expires_at if pricing_plan else None,
+            approved_market_quote=approved_market_quote,
         )
         if exec_order_type == "limit":
             result = client.place_limit_order(mt5_request)

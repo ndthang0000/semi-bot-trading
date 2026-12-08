@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import {
-  changeManualReplay, changePracticeDrawing, downloadManualReplayReport, listPracticeSessions, readManualReplay, readManualReplayChart, startManualReplay,
+  changeManualReplay, changePracticeDrawing, downloadManualReplayReport, listPracticeSessions, readManualReplay, readManualReplayChart, startManualReplay, upgradePracticePricing,
   type ManualReplayAction, type ManualReplaySession, type ReplayVolume,
 } from "../api/manualReplay";
 import { useChartStore } from "../store/chartStore";
@@ -28,6 +28,7 @@ export function ManualReplayWorkspace({ onExit, startAt }: { onExit: () => void;
   });
   const [session, setSession] = useState<ManualReplaySession | null>(null);
   const sessions = useQuery({ queryKey: ["practice-sessions"], queryFn: listPracticeSessions, retry: false });
+  const pendingUpgrade = sessions.data?.find(item => item.id === savedId && item.needs_upgrade);
   const [start, setStart] = useState(() => {
     const value = startAt ?? parseChartTime(new URLSearchParams(window.location.search).get("at") ?? "");
     return value ? new Date(value).toISOString().slice(0, 16) : "";
@@ -286,10 +287,19 @@ export function ManualReplayWorkspace({ onExit, startAt }: { onExit: () => void;
             }}>
             <option value="">Resume a session</option>
             {sessions.data.map((item) => <option key={item.id} value={item.id}>
-              {item.symbol} · {utcLabel(item.started_at)} · {item.finished ? "Saved" : "In progress"}
+              {item.symbol} · {utcLabel(item.started_at)} · {item.finished ? "Saved" : item.needs_upgrade ? "Cần nâng cấp" : "In progress"}
             </option>)}
           </select> : null}
-          {saved.isError ? <button type="button" className={button} onClick={resetView}>Mở phiên mới</button> : null}
+          {pendingUpgrade ? <button type="button" className={button} disabled={busy}
+            onClick={() => {
+              if (!window.confirm("Tính lại các giao dịch trong phiên này theo quy tắc đặt lệnh mới?")) return;
+              void request(async () => {
+                setSession(await upgradePracticePricing(pendingUpgrade.id));
+                setSavedId(null);
+                void sessions.refetch();
+              }).catch(() => undefined);
+            }}>Nâng cấp phiên</button> : null}
+          {saved.isError ? <button type="button" className={button} disabled={busy} onClick={resetView}>Mở phiên mới</button> : null}
         </>}
       </header>
       {active ? (

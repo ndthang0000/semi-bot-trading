@@ -14,7 +14,7 @@ const numberFields: Record<"recovery_ratio" | "body_period" | "stop_buffer_atr" 
   recovery_ratio: { step: "0.1", min: 1, max: 10 },
   body_period: { step: "1", min: 5, max: 100 },
   stop_buffer_atr: { step: "0.05", min: 0, max: 1 },
-  max_stop_h1_atr: { step: "0.01", min: 0.01, max: 1.2 },
+  max_stop_h1_atr: { step: "any", min: 0.01, max: 1 },
   limit_offset: { step: "0.5", min: 0, max: 50 },
   limit_ttl_minutes: { step: "1", min: 5, max: 1440 },
   partial_trigger_r: { step: "0.05", min: 0.5, max: 1.5 },
@@ -29,7 +29,9 @@ export function LineReactionSettings({ config, setConfig, sessions, showToast, p
   practice?: boolean;
 }) {
   const field = (key: keyof typeof numberFields, label: string) => {
-    const limits = numberFields[key];
+    const limits = key === "max_stop_h1_atr"
+      ? { ...numberFields[key], min: Math.max(numberFields[key].min, config.min_stop_h1_atr ?? 0.618) }
+      : numberFields[key];
     return (
     <label className="grid gap-1 text-xs text-slate-300">{label}
       <input className="rounded bg-ink-950 p-2" type="number" required step={limits.step} min={limits.min} max={limits.max} value={Number(config[key])}
@@ -109,12 +111,25 @@ export function LineReactionSettings({ config, setConfig, sessions, showToast, p
             <div className="col-span-2 flex items-center justify-between rounded bg-rose-400/5 px-2 py-1.5 text-[11px]"><span className="text-slate-400">Off-hours</span><strong className="text-rose-300">Tắt · không trade</strong></div>
           </div> : config.recovery_mode === "price" ? <label className="grid gap-1 text-xs">Recovery (giá)<input type="number" required min="0.5" max="50" step="0.5" className="rounded bg-ink-950 p-2" value={config.recovery_price ?? 8} onChange={event => setConfig({ ...config, recovery_price: Number(event.target.value) })} /></label> : field("recovery_ratio", "Recovery / body")}
           {config.recovery_mode === "average_body" ? field("body_period", "Số nến baseline") : config.recovery_mode === "price" ? <div aria-hidden="true" /> : null}
+          <label className="col-span-2 flex min-h-11 cursor-pointer items-center gap-2 rounded border border-ink-700 bg-ink-950 px-2 py-1.5 text-xs text-slate-200 hover:bg-ink-900">
+            <input type="checkbox" checked={config.stop_mode !== "trigger_wick"}
+              className="accent-cyan-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+              onChange={event => {
+                const stopMode = event.currentTarget.checked ? "prior_m15_extreme" : "trigger_wick";
+                setConfig(current => ({ ...current, stop_mode: stopMode }));
+              }} />
+            <span>
+              <span className="block font-semibold">SL theo cực trị 4 nến M15 trước trigger</span>
+              <span className="mt-0.5 block text-slate-400">Bỏ chọn để đặt SL theo râu nến trigger.</span>
+            </span>
+          </label>
           {field("stop_buffer_atr", "Buffer ATR M15")}
           {field("max_stop_h1_atr", "Max SL / ATR H1")}
+          <p className="col-span-2 text-[10px] text-slate-400">Min SL · {config.min_stop_h1_atr ?? 0.618} × ATR H1</p>
           {field("limit_offset", "Trả giá từ close")}
           {field("limit_ttl_minutes", "Limit TTL (phút)")}
         </div>
-        <p className="text-[10px] text-slate-500">{config.recovery_mode !== "average_body" ? "Price: chỉ dùng Dis đã nhập. Dis = 0 vào market; Dis > 0 đặt limit, không tự động trả giá." : "Trả giá = 0: market nếu recovery dưới 3x. Từ 3x, hệ thống tự đặt limit sâu dần; số nhập tại đây là mức trả giá tối thiểu."}</p>
+        <p className="text-[10px] text-slate-500">{config.recovery_mode !== "average_body" ? "Price: Dis = 0 ưu tiên Market; Dis > 0 đặt Limit." : "Average body: từ 3x recovery, bot tự tính mức trả giá. Dis là mức tối thiểu."} Nếu khoảng SL vượt Max SL, bot chờ giá hồi bằng Limit.</p>
         <label className="grid gap-1 text-xs">TP tối đa<select className="bg-ink-950 p-2" value={config.risk_reward} onChange={event => setConfig({ ...config, risk_reward: Number(event.target.value) })}>
           <option value="1.5">1,5R</option><option value="2">2R</option><option value="2.5">2,5R</option><option value="3">3R</option></select></label>
         {!practice && <>

@@ -2,7 +2,7 @@
 
 from bisect import bisect_right
 from collections import Counter, deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 import math
 from random import Random
@@ -18,6 +18,7 @@ from .risk_manager import lot_size_within_budget
 from .strategy.helpers import chart_candles_to_slices
 from .structure import CandleView, detect_swing_structure
 from .trading_sessions import selected_session_end
+from .volume_profile import instrument_tick_size
 from .zones import latest_atr
 
 
@@ -63,6 +64,7 @@ class SimulationOptions:
     volume_step: float = 0.01
     volume_max: float = 100.0
     max_trades_per_day: int = 4
+    price_tick_size: float | None = None
 
     def __post_init__(self):
         costs = (self.spread, self.slippage, self.max_spread)
@@ -74,6 +76,8 @@ class SimulationOptions:
             raise ValueError("Invalid simulated account or contract parameters")
         if self.execution_timeframe not in {"M1", "M15"} or self.ohlc_basis not in {"bid", "mid"}:
             raise ValueError("Unsupported price inputs")
+        if self.price_tick_size is not None and (not math.isfinite(self.price_tick_size) or self.price_tick_size <= 0):
+            raise ValueError("Invalid simulated price tick size")
 
 
 @dataclass
@@ -295,6 +299,7 @@ class LineSimulation:
         if kind == "arm":
             if draft is None or dt(draft["expires_at"]) <= now:
                 raise ValueError("Only a Draft with a future expiry can be armed")
+            LineConfig.model_validate(draft["config"]).validate_stop_limits()
             self.drafts.pop(line_id)
             draft.update(armed_at=now.isoformat(), pivot_at=draft["visual_start"], pivot_price=draft["price"], reason=reason)
             self.arm(now, draft)
@@ -306,7 +311,7 @@ class LineSimulation:
             if "visual_start" not in line:
                 line["visual_start"] = line["pivot_at"]
             line.update(price=action["price"], visual_end=action["visual_end"], expires_at=action["visual_end"],
-                        config=action["config"])
+                        config=LineConfig.model_validate(action["config"]).model_dump())
             if draft is None:
                 line.update(armed_at=now.isoformat(), pivot_price=line["price"])
             self.event("manual_save", now, line, **self.manual_line_details(line), reason=reason)
@@ -386,6 +391,21 @@ class LineSimulation:
         if self.signal is None:
             return
         line, signal = self.signal
+        session_end = selected_session_end(line["config"]["trade_sessions"], now.isoformat())
+        if session_end is None:
+            return
+        sign = 1 if line["direction"] == "long" else -1
+        quote = raw_open + self.price_shift(spread, ask=sign > 0)
+        try:
+            levels = price_line(
+                line, signal, quote, stop_quote_offset=self.price_shift(spread, ask=sign < 0),
+                tick_size=self.options.price_tick_size or 0.0,
+            )
+        except ValueError:
+            self.counts["entry_gate_geometry_attempts"] += 1
+            return
+        signal = levels["metadata"]["line_signal"]
+        self.signal = line, signal
         local = now.astimezone(self.ny)
         if _is_weekend_risk_window(local, (12, 0)) or _is_weekday_daily_window(local, (16, 45), (18, 5)):
             self.counts["entry_gate_rollover_attempts"] += 1
@@ -396,17 +416,6 @@ class LineSimulation:
         if self.options.max_spread and spread > self.options.max_spread:
             self.counts["entry_gate_spread_attempts"] += 1
             return
-        session_end = selected_session_end(line["config"]["trade_sessions"], now.isoformat())
-        if session_end is None:
-            return
-        sign = 1 if line["direction"] == "long" else -1
-        quote = raw_open + self.price_shift(spread, ask=sign > 0)
-        try:
-            levels = price_line(line, signal, quote)
-        except ValueError:
-            self.counts["entry_gate_geometry_attempts"] += 1
-            return
-
         distance = abs(levels["entry"] - levels["stop_loss"])
         budget = self.balance * self.options.daily_loss_pct / 100 + min(0.0, self.realized[now.date()])
         if budget <= 0:
@@ -428,8 +437,9 @@ class LineSimulation:
             return
         if kind == "market":
             try:
-                validate_line_market_stop(quote, levels["stop_loss"], sign, signal["max_distance"],
-                                          line["config"]["min_stop_price"])
+                pricing = levels["metadata"]
+                validate_line_market_stop(quote, levels["stop_loss"], sign, pricing["line_signal"]["max_distance"],
+                                          pricing["stop_distance_floor"]["minimum"])
             except ValueError as exc:
                 self.event("send_rejected", now, line, reason=str(exc), phase="open")
                 return
@@ -581,6 +591,7 @@ def run_line_reaction_backtest(
     manual_actions=(),
 ):
     """Return the common report model; no broker calls or database writes."""
+    line_config.validate_stop_limits()
     manual = line_source == "manual-replay"
     if line_source not in {"h1-swing", "h1-fibonacci", "manual-replay"}:
         raise ValueError(f"Unsupported Line source: {line_source}")
@@ -627,6 +638,10 @@ def run_line_reaction_backtest(
                ORDER BY snapshot_at,id""",
             (symbol, options.spread_account, (active_start - timedelta(minutes=1)).isoformat(), last),
         ) if math.isfinite(row[1]) and row[1] >= 0]
+    if options.price_tick_size is None and conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='instrument_metadata'"
+    ).fetchone():
+        options = replace(options, price_tick_size=instrument_tick_size(conn, symbol)[0])
     sim = LineSimulation(options, observations, swing_settings)
     h1_times = [dt(bar["close_time"]) for bar in h1]
     h1_closes = {stamp: i for i, stamp in enumerate(h1_times) if stamp >= active_start}
@@ -683,6 +698,7 @@ def run_line_reaction_backtest(
         "line_config": line_config.model_dump(), "execution_timeframe": options.execution_timeframe,
         "ohlc_basis": options.ohlc_basis, "spread_account": options.spread_account, "slippage_seed": options.seed,
         "baseline_spread": options.spread, "max_adverse_slippage": options.slippage,
+        "price_tick_size": options.price_tick_size,
         "max_spread": options.max_spread, "simulated_start_balance": options.initial_balance,
         "simulated_end_balance": round(sim.balance, 2), "simulated_risk_pct": options.risk_pct,
         "simulated_daily_loss_pct": options.daily_loss_pct, "max_trades_per_day": options.max_trades_per_day,

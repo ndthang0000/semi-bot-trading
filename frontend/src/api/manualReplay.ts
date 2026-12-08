@@ -28,6 +28,7 @@ export type ManualReplaySession = {
 export type ReplayVolume = "today" | "prev";
 export type PracticeSessionSummary = Pick<ManualReplaySession, "id" | "symbol" | "started_at" | "cursor_at"> & {
   finished: number;
+  needs_upgrade?: number;
 };
 
 export type ManualReplayAction = (
@@ -62,6 +63,10 @@ export async function startManualReplay(start: string): Promise<ManualReplaySess
 
 export async function readManualReplay(id: string): Promise<ManualReplaySession> {
   return (await checkedResponse(route + "/" + encodeURIComponent(id))).json();
+}
+
+export async function upgradePracticePricing(id: string): Promise<ManualReplaySession> {
+  return (await checkedResponse(route + "/" + encodeURIComponent(id) + "/upgrade", {})).json();
 }
 
 export async function listPracticeSessions(): Promise<PracticeSessionSummary[]> {

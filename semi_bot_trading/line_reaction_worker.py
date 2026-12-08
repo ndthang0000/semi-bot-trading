@@ -278,6 +278,23 @@ def _claim_line_signal(conn, line_id: str, signal: dict[str, Any], now: datetime
         return False
 
 
+def line_broker_tick_size(client, broker_symbol: str) -> float:
+    info = client.get_symbol_trade_info(broker_symbol)
+    return float(info.get("trade_tick_size") or info.get("point") or 0)
+
+
+def persist_max_sl_limit(conn, line_id, old_signal, priced_signal) -> bool:
+    if "max_sl_limit" not in priced_signal or "max_sl_limit" in old_signal:
+        return True
+    saved = conn.execute(
+        """UPDATE line_reaction_plans SET signal_json=?
+        WHERE id=? AND status='executing' AND json_extract(signal_json, '$.max_sl_limit') IS NULL""",
+        (json.dumps(priced_signal, sort_keys=True), line_id),
+    )
+    conn.commit()
+    return saved.rowcount == 1
+
+
 def _submit_line_candidate(
     conn, config, env, client, broker_symbol, line, signal, session_close,
     idea_id, now, execute_candidates, risk_pct,
@@ -286,7 +303,13 @@ def _submit_line_candidate(
     try:
         side = "buy" if line["direction"] == "long" else "sell"
         broker_price = client.current_price_for_side(broker_symbol, side)
-        levels = price_line(line, signal, broker_price, signal.get("wave_metrics"))
+        stop_quote_offset = client.get_current_spread(broker_symbol) if side == "sell" else 0.0
+        levels = price_line(
+            line, signal, broker_price, signal.get("wave_metrics"), stop_quote_offset=stop_quote_offset,
+            tick_size=line_broker_tick_size(client, broker_symbol),
+        )
+        if not persist_max_sl_limit(conn, line["id"], signal, levels["metadata"]["line_signal"]):
+            return
         levels["expires_at"] = min(dt(levels["expires_at"]), session_close).isoformat()
         candidate = {
             "id": line["id"], "symbol": config.symbol, "timeframe": "M15", "playbook": PLAYBOOK,

@@ -1,5 +1,6 @@
 """Human-authored Line Reaction plans and a pure closed-candle evaluator."""
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 from typing import Literal
 import math
 from pydantic import BaseModel, Field, ConfigDict, field_validator, model_validator
@@ -14,6 +15,7 @@ AUTO_LIMIT_RECOVERY_THRESHOLD = 3.0
 AUTO_LIMIT_BASE_RETRACE = 0.20
 AUTO_LIMIT_RETRACE_PER_RATIO = 0.10
 AUTO_LIMIT_MAX_RETRACE = 0.45
+STOP_LOOKBACK_BARS = 4
 DEFAULT_SESSION_RECOVERY_PRICES = {
     "asian": 8.0,
     "london": 7.0,
@@ -32,9 +34,10 @@ class LineConfig(BaseModel):
         default_factory=lambda: dict(DEFAULT_SESSION_RECOVERY_PRICES)
     )
     body_period: int = Field(default=20, ge=5, le=100)
+    stop_mode: Literal["prior_m15_extreme", "trigger_wick"] = "prior_m15_extreme"
     stop_buffer_atr: float = Field(default=0.1, ge=0, le=1)
-    max_stop_h1_atr: float = Field(default=1.0, ge=0.01, le=1.2)
-    min_stop_price: float = Field(default=8.0, ge=0)
+    max_stop_h1_atr: float = Field(default=1.0, ge=0.01, le=1.0)
+    min_stop_h1_atr: float = Field(default=0.618, ge=0, le=1.0)
     limit_offset: float = Field(default=0, ge=0, le=50)
     limit_ttl_minutes: int = Field(default=60, ge=5, le=1440)
     risk_reward: Literal[1.5, 2.0, 2.5, 3.0] = 2.0
@@ -45,6 +48,18 @@ class LineConfig(BaseModel):
     trade_sessions: list[str] = Field(
         default_factory=lambda: list(DEFAULT_LINE_TRADE_SESSIONS), min_length=1, max_length=5
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_legacy_stop_limits(cls, value):
+        if not isinstance(value, dict):
+            return value
+        config = dict(value)
+        config.pop("min_stop_price", None)
+        max_stop = config.get("max_stop_h1_atr")
+        if isinstance(max_stop, (float, int)) and 1.0 < max_stop <= 1.2:
+            config["max_stop_h1_atr"] = 1.0
+        return config
 
     @field_validator("recovery_price_by_session")
     @classmethod
@@ -76,6 +91,10 @@ class LineConfig(BaseModel):
             raise ValueError("Unknown trading session: " + ", ".join(invalid))
         return unique
 
+    def validate_stop_limits(self) -> None:
+        if self.max_stop_h1_atr < self.min_stop_h1_atr:
+            raise ValueError("Line Max SL is below Min SL")
+
 
 class LineCreate(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
@@ -93,6 +112,7 @@ class LineCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_visual_span(self):
+        self.config.validate_stop_limits()
         labels = self.account_labels or ([self.account_label] if self.account_label else [])
         labels = list(dict.fromkeys(label.strip() for label in labels if label.strip()))
         if not labels:
@@ -118,7 +138,8 @@ def dt(value):
 
 def evaluate_line(line, candles, atr, h1_atr, now):
     cfg = LineConfig.model_validate(line["config"])
-    if not candles or not all(math.isfinite(x) and x > 0 for x in (atr, h1_atr)):
+    lookback_bars = STOP_LOOKBACK_BARS if cfg.stop_mode == "prior_m15_extreme" else 0
+    if len(candles) <= lookback_bars or not all(math.isfinite(x) and x > 0 for x in (atr, h1_atr)):
         return None
     candle = candles[-1]
     opened = dt(candle["time"])
@@ -155,10 +176,18 @@ def evaluate_line(line, candles, atr, h1_atr, now):
         up_passed, down_passed = up.passed, down.passed
     if (up_passed and down_passed) or not (up_passed if sign == 1 else down_passed):
         return None
-    structural = (candle["low"] - cfg.stop_buffer_atr * atr) if sign == 1 else (candle["high"] + cfg.stop_buffer_atr * atr)
+    anchor_candles = candles[-(lookback_bars + 1):-1] if lookback_bars else [candle]
+    if sign == 1:
+        anchor = min(anchor_candles, key=lambda item: item["low"])
+        anchor_price = anchor["low"]
+    else:
+        anchor = max(anchor_candles, key=lambda item: item["high"])
+        anchor_price = anchor["high"]
+    structural = anchor_price - sign * cfg.stop_buffer_atr * atr
     return {
         "signal_time": candle["time"], "signal_close_time": closed.isoformat(),
         "reference_price": candle["close"], "structural_stop": structural,
+        "stop_anchor": {"price": anchor_price, "time": anchor["time"], "lookback_bars": lookback_bars},
         "max_distance": cfg.max_stop_h1_atr * h1_atr,
         "atr": atr, "h1_atr": h1_atr,
         "recovery_long": up.ratio, "recovery_short": down.ratio,
@@ -224,39 +253,84 @@ def _entry_discount_plan(cfg: LineConfig, signal: dict, direction: str) -> dict:
 LINE_MARKET_DISTANCE_EPSILON = 1e-8
 
 
-def validate_line_market_stop(quote: float, stop: float, sign: int, max_distance: float, min_stop_price: float) -> None:
-    """Recheck quote drift against the same floor and cap used while pricing."""
-    allowed = max(max_distance, min_stop_price)
+def _round_to_tick(price: float, tick_size: float, *, up: bool) -> float:
+    if not tick_size:
+        return price
+    tick = Decimal(str(tick_size))
+    ticks = Decimal(str(price)) / tick
+    nearest = ticks.to_integral_value()
+    if abs(float((ticks - nearest) * tick)) <= LINE_MARKET_DISTANCE_EPSILON:
+        return float(nearest * tick)
+    return float(ticks.to_integral_value(rounding=ROUND_CEILING if up else ROUND_FLOOR) * tick)
+
+
+def validate_line_market_stop(quote: float, stop: float, sign: int, max_distance: float, min_distance: float) -> None:
+    """Recheck quote drift against the ATR distances used while pricing."""
+    if max_distance < min_distance:
+        raise ValueError("Line Max SL is below Min SL")
     actual = (quote - stop) * sign
-    if not math.isfinite(actual) or actual <= 0 or actual > allowed + LINE_MARKET_DISTANCE_EPSILON:
+    if (not math.isfinite(actual) or actual <= 0 or actual < min_distance - LINE_MARKET_DISTANCE_EPSILON
+            or actual > max_distance + LINE_MARKET_DISTANCE_EPSILON):
         raise ValueError(
             "Line market moved outside validated SL geometry "
-            f"(quote={quote:.5f}, stop={stop:.5f}, distance={actual:.10f}, max={allowed:.10f})"
+            f"(quote={quote:.5f}, stop={stop:.5f}, distance={actual:.10f}, max={max_distance:.10f}, min={min_distance:.10f})"
         )
 
 
-def price_line(line, signal, broker_price, wave_metrics=None):
+def price_line(line, signal, broker_price, wave_metrics=None, *, stop_quote_offset=0.0, tick_size=0.0):
     cfg = LineConfig.model_validate(line["config"])
     sign = 1 if line["direction"] == "long" else -1
-    structural, cap = signal["structural_stop"], signal["max_distance"]
+    structural = signal["structural_stop"]
+    h1_atr = signal.get("h1_atr")
+    if h1_atr is None or not math.isfinite(h1_atr) or h1_atr <= 0:
+        raise ValueError("Line signal is missing a valid H1 ATR")
+    cap = cfg.max_stop_h1_atr * h1_atr
+    min_distance = cfg.min_stop_h1_atr * h1_atr
+    if cap < min_distance:
+        raise ValueError("Line Max SL is below Min SL")
     distance = sign * (broker_price - structural)
     if distance <= 0:
         raise ValueError("Broker price has crossed structural invalidation")
     discount = _entry_discount_plan(cfg, signal, line["direction"])
-    kind = "market" if discount["effective_offset"] <= 0 else "limit"
-    entry = (
-        broker_price
-        if kind == "market"
-        else signal["reference_price"] - sign * discount["effective_offset"]
-    )
+    cap_limit = signal.get("max_sl_limit")
+    if cap_limit is not None:
+        kind, entry = "limit", cap_limit
+    elif discount["effective_offset"] > 0:
+        kind, entry = "limit", signal["reference_price"] - sign * discount["effective_offset"]
+    else:
+        kind, entry = "market", broker_price
+    if kind == "limit":
+        entry = _round_to_tick(entry, tick_size, up=sign < 0)
     if kind == "limit" and sign * (broker_price - entry) <= 0:
+        if cap_limit is not None:
+            raise ValueError("Max SL retracement limit was already reached before sending")
         raise ValueError("Discount limit is no longer on the valid side of broker price")
-    natural_distance = sign * (entry - structural)
-    if natural_distance <= 0:
-        raise ValueError("Discount entry crosses the reaction wick stop")
-    capped_distance = min(natural_distance, cap)
-    distance = max(capped_distance, cfg.min_stop_price)
-    stop = entry - sign * distance
+    if sign * (entry - structural) <= 0:
+        raise ValueError("Discount entry crosses the structural stop")
+    # Compare the entry quote with the structural stop in the broker's exit quote.
+    quoted_structural_stop = _round_to_tick(structural + stop_quote_offset, tick_size, up=sign < 0)
+    natural_distance = sign * (entry - quoted_structural_stop)
+    needs_retracement = natural_distance > cap + LINE_MARKET_DISTANCE_EPSILON
+    if needs_retracement:
+        entry = _round_to_tick(quoted_structural_stop + sign * cap, tick_size, up=sign < 0)
+        if sign * (broker_price - entry) <= 0 or sign * (entry - structural) <= 0:
+            raise ValueError("Max SL requires an invalid retracement limit")
+        kind = "limit"
+        natural_distance = sign * (entry - quoted_structural_stop)
+    if needs_retracement or cap_limit is not None:
+        if cap_limit is None:
+            signal = {**signal, "max_sl_limit": entry}
+        discount.update(
+            source="atr_cap_limit",
+            effective_offset=round(sign * (signal["reference_price"] - entry), 5),
+        )
+    stop = quoted_structural_stop
+    if natural_distance < min_distance - LINE_MARKET_DISTANCE_EPSILON:
+        stop = _round_to_tick(entry - sign * min_distance, tick_size, up=sign < 0)
+    distance = sign * (entry - stop)
+    if distance <= 0 or distance > cap + LINE_MARKET_DISTANCE_EPSILON:
+        raise ValueError("No valid SL on the broker tick grid within Min and Max SL")
+    stop_source = "prior_m15_extreme" if signal.get("stop_anchor", {}).get("lookback_bars", 0) else "reaction_wick"
     reward = distance * cfg.risk_reward
     target_detail = {"mode": "fixed_rr"}
     if cfg.target_mode != "fixed_rr":
@@ -274,18 +348,23 @@ def price_line(line, signal, broker_price, wave_metrics=None):
             raise ValueError("Wave target does not support minimum 2R")
         reward = min(wave_reward, cfg.risk_reward * distance)
         target_detail = option
+    target = _round_to_tick(entry + sign * reward, tick_size, up=sign > 0 if cfg.target_mode == "fixed_rr" else sign < 0)
+    reward = sign * (target - entry)
+    if reward <= 0 or (cfg.target_mode != "fixed_rr" and reward < 2 * distance - LINE_MARKET_DISTANCE_EPSILON):
+        raise ValueError("No valid take profit on the broker tick grid")
     expiry = min(dt(line["expires_at"]), dt(signal["signal_close_time"]) + timedelta(minutes=cfg.limit_ttl_minutes))
     return {
-        "entry": entry, "stop_loss": stop, "take_profit": [entry + sign * reward],
+        "entry": entry, "stop_loss": stop, "take_profit": [target],
         "risk_reward": reward / distance, "expires_at": expiry.isoformat(),
         "metadata": {
             "order_type": kind, "entry_model": "line_reaction_" + kind,
-            "line_id": line["id"], "line_price": line["price"], "line_signal": signal,
+            "line_id": line["id"], "line_price": line["price"], "line_signal": {**signal, "max_distance": cap},
             "entry_discount": discount,
-            "stop_source": "minimum_distance" if distance > capped_distance else "atr_cap" if natural_distance > cap else "reaction_wick",
-            "stop_distance_floor": {"minimum": cfg.min_stop_price,
-                "before": capped_distance, "after": distance,
-                "added_buffer": distance - capped_distance},
+            "stop_quote_offset": round(stop_quote_offset, 5),
+            "stop_source": "minimum_distance" if stop != quoted_structural_stop else stop_source,
+            "stop_distance_floor": {"minimum": min_distance,
+                "before": natural_distance, "after": distance,
+                "added_buffer": distance - natural_distance},
             "target_detail": target_detail, "line_config": cfg.model_dump(),
             "partial_take_profit": {"enabled": cfg.partial_enabled,
                 "trigger_r": cfg.partial_trigger_r, "close_fraction": cfg.partial_fraction,

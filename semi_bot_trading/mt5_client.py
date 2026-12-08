@@ -65,6 +65,7 @@ class MT5OrderRequest:
     magic: int
     entry_price: float | None = None
     expires_at: str | None = None
+    approved_market_quote: float | None = None
 
 
 class MT5BrokerClient:
@@ -170,7 +171,9 @@ class MT5BrokerClient:
         if side not in {"buy", "sell"}:
             raise ValueError("side must be buy or sell")
         order_type = self.mt5.ORDER_TYPE_BUY if side == "buy" else self.mt5.ORDER_TYPE_SELL
-        price = self.current_price_for_side(request.broker_symbol, side)
+        price = request.approved_market_quote
+        if price is None:
+            price = self.current_price_for_side(request.broker_symbol, side)
         payload = {
             "action": self.mt5.TRADE_ACTION_DEAL,
             "symbol": request.broker_symbol,
@@ -179,7 +182,7 @@ class MT5BrokerClient:
             "price": price,
             "sl": request.stop_loss,
             "tp": request.take_profit,
-            "deviation": 30,
+            "deviation": 0 if request.approved_market_quote is not None else 30,
             "magic": request.magic,
             "comment": request.comment[:31],
             "type_time": self.mt5.ORDER_TIME_GTC,

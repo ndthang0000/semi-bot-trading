@@ -126,6 +126,25 @@ execution_timeframe = "M15"
         self.assertEqual({line["state"] for line in resumed["lines"]}, {"armed", "cancelled"})
         self.assertEqual(resumed["cursor_at"], START.isoformat())
 
+    def test_old_unfinished_session_requires_upgrade_and_retains_actions(self):
+        self.start()
+        before = self.act("add", direction="short", price=130)
+        with connect(self.db) as conn:
+            conn.execute(
+                "UPDATE manual_line_replays SET profile_json=json_remove(profile_json, '$.pricing_version') WHERE id=?",
+                (before["id"],),
+            )
+        self.assertEqual(409, self.client.get(self.path).status_code)
+        self.assertEqual(409, self.client.get(f"{self.path}/chart").status_code)
+        sessions = self.client.get(ROUTE).json()["sessions"]
+        self.assertTrue(sessions[0]["needs_upgrade"])
+        upgrade = self.client.post(f"{self.path}/upgrade", json={})
+        self.assertEqual(200, upgrade.status_code, upgrade.text)
+        after = upgrade.json()
+        self.assertEqual(before["revision"] + 1, after["revision"])
+        self.assertEqual(before["lines"], after["lines"])
+        self.assertEqual(after, self.client.get(self.path).json())
+
     def test_practice_draft_arm_and_drawings_are_isolated_and_point_in_time(self):
         self.start()
         start = (START - timedelta(hours=1)).isoformat()

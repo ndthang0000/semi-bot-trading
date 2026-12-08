@@ -24,11 +24,12 @@ breakout_closes = 2
 overlap_atr = 0.35
 
 [line]
+stop_mode = "prior_m15_extreme" # Use "trigger_wick" to anchor SL to the trigger candle.
 risk_reward = 2.5
 recovery_mode = "session_price"
 stop_buffer_atr = 0.1
 max_stop_h1_atr = 1.0
-min_stop_price = 8.0
+min_stop_h1_atr = 0.618
 limit_offset = 0.0 # Market; use a positive price offset for Limit.
 limit_ttl_minutes = 60
 trade_sessions = ["asian", "london", "london_ny", "new_york"]

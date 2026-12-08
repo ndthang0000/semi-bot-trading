@@ -15,7 +15,7 @@ from semi_bot_trading.trading_sessions import SESSION_NAMES, selected_session_en
 class TestLineReaction(unittest.TestCase):
     def setUp(self):
         self.line = {"id":"line1","price":100,"direction":"long","armed_at":"2026-09-06T00:00:00+00:00",
-                     "expires_at":"2026-09-07T00:00:00+00:00","config":LineConfig(min_stop_price=0).model_dump()}
+                     "expires_at":"2026-09-07T00:00:00+00:00","config":LineConfig(min_stop_h1_atr=0).model_dump()}
         self.candles = [{"time":"2026-09-06T00:00:00+00:00","open":100,"high":102,"low":99,"close":101} for _ in range(20)]
         self.candles.append({"time":"2026-09-06T12:00:00+00:00","open":100,"high":103.5,"low":99,"close":103})
         self.now = datetime(2026,9,6,12,15,tzinfo=timezone.utc)
@@ -37,6 +37,7 @@ class TestLineReaction(unittest.TestCase):
                 candle.update(open=100, low=99, close=107, high=108) if direction == "long" else candle.update(open=100, high=101, close=93, low=92)
                 signal = self.signal()
                 self.assertIsNotNone(signal)
+                signal["h1_atr"] = 20
                 plan = price_line(self.line, signal, candle["close"])
                 self.assertEqual("market", plan["metadata"]["order_type"])
                 self.line["config"]["limit_offset"] = 1
@@ -52,9 +53,50 @@ class TestLineReaction(unittest.TestCase):
 
     def test_price_mode_does_not_require_body_baseline(self):
         self.line["config"].update(recovery_mode="price", recovery_price=4)
-        self.assertIsNotNone(evaluate_line(self.line, self.candles[-1:], 2, 5, self.now))
+        self.assertIsNone(evaluate_line(self.line, self.candles[-4:], 2, 5, self.now))
+        self.assertIsNotNone(evaluate_line(self.line, self.candles[-5:], 2, 5, self.now))
         self.line["config"]["recovery_mode"] = "average_body"
-        self.assertIsNone(evaluate_line(self.line, self.candles[-1:], 2, 5, self.now))
+        self.assertIsNone(evaluate_line(self.line, self.candles[-5:], 2, 5, self.now))
+
+    def test_stop_uses_only_four_pretrigger_bars_and_keeps_anchor_when_converted_to_limit(self):
+        self.line["config"].update(recovery_mode="price")
+        self.candles[-6].update(low=80, high=120)
+        self.candles[-3].update(low=96, high=104)
+        for direction, trigger, anchor, stop, entry, quote_offset in (
+            ("long", {"open": 100, "low": 95, "close": 107, "high": 108}, 96, 95.8, 103.8, 0),
+            ("short", {"open": 100, "low": 92, "close": 93, "high": 106}, 104, 104.9, 96.9, 0.7),
+        ):
+            with self.subTest(direction=direction):
+                self.line["direction"] = direction
+                self.candles[-1].update(trigger)
+                signal = evaluate_line(self.line, self.candles, 2, 8, self.now)
+                self.assertEqual(signal["stop_anchor"], {
+                    "price": anchor, "time": self.candles[-3]["time"], "lookback_bars": 4,
+                })
+                levels = price_line(self.line, signal, trigger["close"], stop_quote_offset=quote_offset)
+                self.assertAlmostEqual(levels["stop_loss"], stop)
+                self.assertAlmostEqual(levels["entry"], entry)
+                self.assertEqual(levels["metadata"]["stop_source"], "prior_m15_extreme")
+                self.assertEqual(levels["metadata"]["entry_discount"]["source"], "atr_cap_limit")
+
+    def test_trigger_wick_stop_mode_uses_trigger_extreme_and_keeps_cap_limit(self):
+        self.line["config"].update(recovery_mode="price", stop_mode="trigger_wick")
+        for direction, trigger, anchor, stop, entry, quote_offset in (
+            ("long", {"open": 100, "low": 95, "close": 107, "high": 108}, 95, 94.8, 102.8, 0),
+            ("short", {"open": 100, "low": 92, "close": 93, "high": 106}, 106, 106.9, 98.9, 0.7),
+        ):
+            with self.subTest(direction=direction):
+                self.line["direction"] = direction
+                self.candles[-1].update(trigger)
+                signal = evaluate_line(self.line, self.candles[-1:], 2, 8, self.now)
+                self.assertEqual(signal["stop_anchor"], {
+                    "price": anchor, "time": self.candles[-1]["time"], "lookback_bars": 0,
+                })
+                levels = price_line(self.line, signal, trigger["close"], stop_quote_offset=quote_offset)
+                self.assertAlmostEqual(levels["stop_loss"], stop)
+                self.assertAlmostEqual(levels["entry"], entry)
+                self.assertEqual(levels["metadata"]["stop_source"], "reaction_wick")
+                self.assertEqual(levels["metadata"]["entry_discount"]["source"], "atr_cap_limit")
 
     def test_session_price_uses_candle_session_and_snapshots_threshold(self):
         thresholds = {
@@ -69,7 +111,7 @@ class TestLineReaction(unittest.TestCase):
                 candle = self.candles[-1]
                 candle.update(time=candle_time, open=100, low=99, close=99 + threshold, high=100 + threshold)
                 now = datetime.fromisoformat(candle_time) + timedelta(minutes=15)
-                signal = evaluate_line(self.line, self.candles, 2, 5, now)
+                signal = evaluate_line(self.line, self.candles, 2, 20, now)
                 self.assertIsNotNone(signal)
                 self.assertEqual(expected_session, signal["recovery_session"])
                 self.assertEqual(threshold, signal["recovery_price_threshold"])
@@ -88,24 +130,62 @@ class TestLineReaction(unittest.TestCase):
         ))
 
     def test_default_stop_floor_applies_after_cap_for_both_sides_and_entry_types(self):
-        self.assertEqual(8, LineConfig().min_stop_price)
+        self.assertEqual(0.618, LineConfig().min_stop_h1_atr)
         for direction in ("long", "short"):
             sign = 1 if direction == "long" else -1
             for offset in (0, 1):
-                for natural, cap in ((5, 20), (12, 6), (8, 20), (12, 20)):
+                for natural, cap in ((5, 20), (8, 20), (12, 20)):
                     with self.subTest(direction=direction, offset=offset, natural=natural, cap=cap):
                         self.line.update(direction=direction, config=LineConfig(limit_offset=offset).model_dump())
                         entry = 100 - sign * offset
                         signal = {"reference_price":100, "structural_stop":entry-sign*natural,
-                            "max_distance":cap, "recovery_long":2, "recovery_short":2,
+                            "h1_atr":cap, "recovery_long":2, "recovery_short":2,
                             "signal_close_time":"2026-09-06T12:15:00+00:00"}
                         plan = price_line(self.line, signal, 100)
-                        distance = max(8, min(natural, cap))
-                        self.assertEqual(entry-sign*distance, plan["stop_loss"])
-                        self.assertEqual([entry+sign*distance*2], plan["take_profit"])
+                        distance = max(0.618 * cap, min(natural, cap))
+                        self.assertAlmostEqual(entry-sign*distance, plan["stop_loss"])
+                        self.assertAlmostEqual(entry+sign*distance*2, plan["take_profit"][0])
                         self.assertEqual(distance, plan["metadata"]["stop_distance_floor"]["after"])
 
-    def test_large_recovery_uses_automatic_limit_and_wick_stop(self):
+    def test_legacy_stop_config_uses_atr_floor_and_caps_old_maximum_at_one_atr(self):
+        self.line["config"] = {"min_stop_price": 8, "max_stop_h1_atr": 1.2}
+        signal = {"reference_price": 100, "structural_stop": 89, "max_distance": 12, "h1_atr": 10,
+                  "signal_close_time": self.now.isoformat()}
+        levels = price_line(self.line, signal, 100)
+        self.assertEqual(levels["entry"], 99)
+        self.assertEqual(levels["stop_loss"], 89)
+        self.assertEqual(levels["metadata"]["line_signal"]["max_distance"], 10)
+        self.assertAlmostEqual(levels["metadata"]["stop_distance_floor"]["minimum"], 6.18)
+
+    def test_cap_limit_respects_broker_price_grid_without_loosening_stop(self):
+        signal = {"reference_price": 105, "structural_stop": 89.9974, "h1_atr": 10.0025,
+                  "signal_close_time": self.now.isoformat()}
+        levels = price_line(self.line, signal, 105, tick_size=0.001)
+        self.assertEqual("limit", levels["metadata"]["order_type"])
+        self.assertEqual(99.999, levels["entry"])
+        self.assertEqual(89.997, levels["stop_loss"])
+        self.assertEqual(120.003, levels["take_profit"][0])
+
+    def test_live_short_reprices_wick_stop_in_ask_before_sizing(self):
+        from semi_bot_trading.live_worker import build_execution_pricing_plan
+        from tests.test_live_worker import _fake_client
+
+        line = {**self.line, "direction": "short"}
+        signal = {"reference_price": 3790, "structural_stop": 3800.50, "h1_atr": 16,
+                  "signal_close_time": self.now.isoformat()}
+        broker = _fake_client(current_price=3790, spread=0.70)
+        for offset in (0, 1):
+            with self.subTest(offset=offset):
+                line["config"] = LineConfig(limit_offset=offset).model_dump()
+                levels = price_line(line, signal, 3790, stop_quote_offset=0.60)
+                candidate = {"id": line["id"], "direction": "short", "playbook": "line_reaction_v1", **levels}
+                pricing = build_execution_pricing_plan(broker, "XAUUSD", candidate, 2)
+                self.assertAlmostEqual(pricing.entry_price, 3790 + offset)
+                self.assertAlmostEqual(pricing.stop_loss, 3801.20)
+                self.assertAlmostEqual(pricing.take_profit[0], pricing.entry_price - 2 * (3801.20 - pricing.entry_price))
+                self.assertEqual(candidate["metadata"]["stop_quote_offset"], 0.70)
+
+    def test_large_recovery_uses_automatic_limit_and_structural_stop(self):
         signal = self.signal()
         self.assertIsNotNone(signal)
         plan = price_line(self.line,signal,103)
@@ -190,16 +270,18 @@ class TestLineReaction(unittest.TestCase):
         self.line["expires_at"] = self.now.isoformat()
         self.assertIsNone(self.signal())
 
-    def test_limit_capped_and_rr_recomputed(self):
+    def test_limit_retraces_further_to_preserve_structural_stop_and_rr(self):
         self.line["config"]["limit_offset"] = 5
-        self.candles[-1].update(low=80)
+        self.candles[-2].update(low=80)
         signal = self.signal()
         signal["recovery_long"] = 2
         plan = price_line(self.line,signal,103)
         self.assertEqual("limit",plan["metadata"]["order_type"])
-        self.assertEqual(98,plan["entry"])
-        self.assertEqual(93,plan["stop_loss"])
-        self.assertEqual([108],plan["take_profit"])
+        self.assertAlmostEqual(84.8, plan["entry"])
+        self.assertAlmostEqual(79.8, plan["stop_loss"])
+        self.assertAlmostEqual(94.8, plan["take_profit"][0])
+        self.assertEqual("atr_cap_limit", plan["metadata"]["entry_discount"]["source"])
+        self.assertAlmostEqual(18.2, plan["metadata"]["entry_discount"]["effective_offset"])
         self.assertEqual(
             datetime.fromisoformat(signal["signal_close_time"]) + timedelta(minutes=60),
             datetime.fromisoformat(plan["expires_at"]),
@@ -211,18 +293,19 @@ class TestLineReaction(unittest.TestCase):
         signal = self.signal()
         plan = price_line(self.line,signal,97)
         self.assertEqual(98.2, plan["entry"])
-        self.assertAlmostEqual(101.2,plan["stop_loss"])
-        self.assertAlmostEqual(92.2,plan["take_profit"][0])
+        self.assertAlmostEqual(102.2,plan["stop_loss"])
+        self.assertAlmostEqual(90.2,plan["take_profit"][0])
         self.line["config"]["limit_offset"] = 5
         self.candles[-1]["high"] = 120
-        plan = price_line(self.line,self.signal(),97)
-        self.assertEqual(107.35,plan["entry"])
-        self.assertEqual(112.35,plan["stop_loss"])
-        self.assertEqual([97.35],plan["take_profit"])
+        self.candles[-2]["high"] = 120
+        plan = price_line(self.line, self.signal(), 97, stop_quote_offset=0.70)
+        self.assertAlmostEqual(115.9, plan["entry"])
+        self.assertAlmostEqual(120.9, plan["stop_loss"])
+        self.assertAlmostEqual(105.9, plan["take_profit"][0])
 
     def test_auto_offset_scales_with_recovery_and_is_capped_at_45_percent(self):
         signal = {
-            "reference_price": 100, "structural_stop": 70, "max_distance": 36,
+            "reference_price": 100, "structural_stop": 70, "h1_atr": 36,
             "atr": 30, "recovery_long_size": 20,
             "signal_close_time": "2026-09-06T12:15:00+00:00",
         }
@@ -246,7 +329,7 @@ class TestLineReaction(unittest.TestCase):
         signal = {
             "reference_price": 4416.479,
             "structural_stop": 4435.774107142857,
-            "max_distance": 20.528485714285775,
+            "h1_atr": 20.528485714285775,
             "atr": 7.70107142857153,
             "recovery_short": 5.134636972158016,
             "recovery_short_size": 18.524999999999636,
@@ -272,7 +355,7 @@ class TestLineReaction(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "valid side"):
             price_line(self.line, self.signal(), 101)
         self.line["config"]["limit_offset"] = 5
-        with self.assertRaisesRegex(ValueError, "reaction wick stop"):
+        with self.assertRaisesRegex(ValueError, "structural stop"):
             price_line(self.line, self.signal(), 103)
 
     def test_wave_insufficient_blocks(self):
@@ -556,8 +639,8 @@ class TestLineIntegration(unittest.TestCase):
         broker.place_market_order.assert_called_once()
         order = self.conn.execute("SELECT * FROM trade_orders").fetchone()
         self.assertIsNotNone(order)
-        self.assertEqual(2992,order["stop_loss"])
-        self.assertEqual([3016], json.loads(order["take_profit_json"]))
+        self.assertAlmostEqual(2993.82, order["stop_loss"])
+        self.assertAlmostEqual(3012.36, json.loads(order["take_profit_json"])[0])
         self.assertFalse(json.loads(order["metadata_json"])["partial_take_profit"]["enabled"])
         self.assertEqual("open",self.conn.execute("SELECT status FROM line_reaction_plans").fetchone()["status"])
 
@@ -755,9 +838,10 @@ class TestLineIntegration(unittest.TestCase):
         signal = json.loads(
             self.conn.execute("SELECT signal_json FROM line_reaction_plans").fetchone()[0]
         )
+        cap = 14.967785714285842
         signal.update(
-            structural_stop=4242.989257142857,
-            max_distance=14.967785714285842,
+            structural_stop=4258.52 - cap,
+            h1_atr=cap,
             reference_price=4258.519,
         )
         self.conn.execute(
@@ -783,30 +867,42 @@ class TestLineIntegration(unittest.TestCase):
         )
 
         broker.place_market_order.assert_called_once()
+        self.assertEqual(4258.52, broker.place_market_order.call_args.args[0].approved_market_quote)
         request = self.conn.execute("SELECT status,failure_reason FROM execution_requests").fetchone()
         self.assertEqual("sent", request["status"])
         self.assertIsNone(request["failure_reason"])
 
-    def test_market_cap_respects_stop_floor_when_quote_does_not_move(self):
+    def test_market_is_rejected_when_stop_floor_exceeds_cap(self):
         from semi_bot_trading.line_reaction_api import row_api
-        from semi_bot_trading.live_worker import build_execution_pricing_plan, execute_candidate
+        self._seed_triggered()
+        line = row_api(self.conn.execute("SELECT * FROM line_reaction_plans").fetchone())
+        line["config"]["max_stop_h1_atr"] = 0.5
+        with self.assertRaisesRegex(ValueError, "Max SL is below Min SL"):
+            price_line(line, line["signal"], 3000)
+
+    def test_max_sl_limit_intent_survives_deferred_execution(self):
+        from semi_bot_trading.line_reaction_worker import process_line_reactions
         from tests.test_live_worker import _fake_client, _make_env
 
         now = self._seed_triggered()
-        line = row_api(self.conn.execute("SELECT * FROM line_reaction_plans").fetchone())
-        line["signal"]["max_distance"] = 6.0
-        levels = price_line(line, line["signal"], 3000)
-        candidate = {"id": line["id"], "direction": "long", "playbook": "line_reaction_v1", **levels}
+        signal = json.loads(self.conn.execute("SELECT signal_json FROM line_reaction_plans").fetchone()[0])
+        signal.update(structural_stop=2980, h1_atr=12)
+        self.conn.execute("UPDATE line_reaction_plans SET signal_json=?", (json.dumps(signal),))
+        self.conn.commit()
+        env = _make_env()
         broker = _fake_client(current_price=3000)
-        pricing = build_execution_pricing_plan(broker, "XAUUSDm", candidate, 2)
-        self.assertEqual(pricing.stop_loss, 2992)
-
-        with patch("semi_bot_trading.live_worker.selected_session_end", return_value=now + timedelta(hours=1)):
-            execute_candidate(self.conn, self.config, _make_env(), broker, candidate, "XAUUSDm",
-                              lot_size=0.46, pricing_plan=pricing)
-
-        broker.place_market_order.assert_called_once()
-        self.assertEqual("sent", self.conn.execute("SELECT status FROM execution_requests").fetchone()[0])
+        with patch("semi_bot_trading.line_reaction_worker.selected_session_end", return_value=now + timedelta(hours=1)), patch(
+            "semi_bot_trading.live_worker.maybe_execute_candidates"
+        ) as execute:
+            # No execution record simulates an executor that deferred sending because of a gate.
+            process_line_reactions(self.conn, self.config, env, broker, "XAUUSDm", now)
+            self.assertEqual(2992, execute.call_args.args[4][0]["entry"])
+            saved = json.loads(self.conn.execute("SELECT signal_json FROM line_reaction_plans").fetchone()[0])
+            self.assertEqual(2992, saved["max_sl_limit"])
+            broker.current_price_for_side.return_value = 2991
+            process_line_reactions(self.conn, self.config, env, broker, "XAUUSDm", now + timedelta(seconds=1))
+        execute.assert_called_once()
+        self.assertIn("already reached", self.conn.execute("SELECT last_error FROM line_reaction_plans").fetchone()[0])
 
     def test_market_cap_still_rejects_real_price_move(self):
         from semi_bot_trading.live_worker import build_execution_pricing_plan, execute_candidate
