@@ -655,7 +655,7 @@ class TestLineIntegration(unittest.TestCase):
             process_line_reactions(self.conn, self.config, env, _fake_client(current_price=3000), "XAUUSD", now)
         self.assertEqual(1, execute.call_args.kwargs["risk_pct_override"])
 
-    def test_signal_claim_reserves_the_same_group_for_every_account(self):
+    def test_signal_claim_changes_only_its_account_and_allows_the_other_worker_to_claim(self):
         from semi_bot_trading.line_reaction_worker import _claim_line_signal
 
         now = datetime.now(timezone.utc)
@@ -684,6 +684,10 @@ class TestLineIntegration(unittest.TestCase):
         self.conn.commit()
 
         self.assertTrue(_claim_line_signal(self.conn, "shared-3r-Test", signal, now))
+        other = self.conn.execute("SELECT status,signal_json FROM line_reaction_plans WHERE id='shared-3r-Second'").fetchone()
+        self.assertEqual(("armed", None), tuple(other))
+        self.assertFalse(_claim_line_signal(self.conn, "shared-3r-Test", signal, now))
+        self.assertTrue(_claim_line_signal(self.conn, "shared-3r-Second", signal, now))
         rows = self.conn.execute(
             "SELECT status,config_json,signal_json FROM line_reaction_plans WHERE client_group_id='shared-3r'"
         ).fetchall()
@@ -695,7 +699,7 @@ class TestLineIntegration(unittest.TestCase):
             {json.loads(row["signal_json"])["signal_close_time"] for row in rows},
         )
 
-    def test_signal_claim_blocks_the_whole_group_when_one_account_is_busy(self):
+    def test_signal_claim_allows_a_free_account_when_another_account_in_the_group_is_busy(self):
         from semi_bot_trading.line_reaction_worker import _claim_line_signal
 
         now = datetime.now(timezone.utc)
@@ -725,11 +729,12 @@ class TestLineIntegration(unittest.TestCase):
         self.conn.commit()
 
         self.assertFalse(_claim_line_signal(self.conn, "waiting-Test", signal, now))
+        self.assertTrue(_claim_line_signal(self.conn, "waiting-Second", signal, now))
         self.assertEqual(
-            {"armed"},
-            {row[0] for row in self.conn.execute(
-                "SELECT status FROM line_reaction_plans WHERE client_group_id='waiting-group'"
-            )},
+            {"Test": "armed", "Second": "executing"},
+            dict(self.conn.execute(
+                "SELECT account_label,status FROM line_reaction_plans WHERE client_group_id='waiting-group'"
+            ).fetchall()),
         )
 
     def test_worker_high_spread_does_not_send(self):

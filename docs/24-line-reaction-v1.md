@@ -42,7 +42,7 @@ moving its endpoints; Arrow Up/Down changes price by 0.5 outside text inputs.
 Escape or pointer cancellation abandons a price drag. Price changes on Armed
 groups reset armed_at for all members and clear the signal; candles already
 closed at the edit time cannot trigger. A worker claim checks updated_at inside
-its transaction so a signal evaluated before an edit cannot reserve the group.
+its transaction so a signal evaluated before an edit cannot reserve that account's Line.
 Executing/Pending/Open prices remain locked.
 Line Detail shows the remaining duration and absolute expiry read-only. Traders
 change expiry by dragging the right endpoint on the chart.
@@ -216,12 +216,9 @@ symbols/worker processes.
 Intent existence is rechecked inside BEGIN IMMEDIATE before persistence.
 Multiple Armed Lines may wait. The worker processes its account's rows by
 creation time and then ID. Retired accounts are excluded from the claim.
-A trigger reserves every available member of the
-same logical Line group in one transaction, so selected accounts execute the same
-frozen signal and Line config. If any selected account is already reserved by an
-executing, pending, open, cancel-requested or reconciliation-required Line, the
-whole new group keeps waiting. This prevents workers from choosing different
-overlapping Lines with different TP/partial settings on the same recovery candle.
+Each worker evaluates and reserves only its own account's Line, and freezes the
+signal on that row. A busy account continues to wait under its own exposure
+guard. Other accounts in the same group can act on the candle independently.
 
 Expiry/cancel removes confirmed pending orders only, never filled/unknown positions.
 GTC fallback needs worker polling; cancellation is delayed/offline when worker is off.
