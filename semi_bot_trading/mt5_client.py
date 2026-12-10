@@ -713,6 +713,12 @@ class MT5BrokerClient:
             self.credentials.server_utc_offset_hours,
         )
         first_open_deal = min(open_deals, key=lambda item: int(item.time)) if open_deals else None
+        open_volume = sum(float(deal.volume) for deal in open_deals)
+        open_price = (
+            sum(float(deal.price) * float(deal.volume) for deal in open_deals) / open_volume
+            if open_volume > 0
+            else None
+        )
         open_time = (
             mt5_server_timestamp_to_utc(
                 int(first_open_deal.time),
@@ -732,7 +738,8 @@ class MT5BrokerClient:
             "fee": sum(float(getattr(deal, "fee", 0) or 0) for deal in deals),
             "time_iso": close_time.replace(microsecond=0).isoformat(),
             "open_time_iso": open_time.replace(microsecond=0).isoformat() if open_time else None,
-            "open_price": float(first_open_deal.price) if first_open_deal is not None else None,
+            "open_price": open_price,
+            "open_volume": open_volume,
             "volume": total_volume,
             "deal_ticket": ",".join(str(deal.ticket) for deal in close_deals),
         }

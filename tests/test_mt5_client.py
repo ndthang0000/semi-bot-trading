@@ -85,14 +85,18 @@ class MT5TimestampNormalizationTest(unittest.TestCase):
         mt5.history_deals_get.return_value = [
             SimpleNamespace(
                 entry=0,
-                volume=0.46,
-                price=4125.13,
+                volume=0.23,
+                price=4125.10,
                 profit=0.0,
                 swap=0.0,
-                commission=-1.33,
+                commission=-0.66,
                 fee=-0.10,
                 time=encoded_open_time,
                 ticket=1001,
+            ),
+            SimpleNamespace(
+                entry=0, volume=0.23, price=4125.16, profit=0.0, swap=0.0,
+                commission=-0.67, time=encoded_open_time + 1, ticket=1003,
             ),
             SimpleNamespace(
                 entry=1,
@@ -116,6 +120,8 @@ class MT5TimestampNormalizationTest(unittest.TestCase):
         self.assertAlmostEqual(89.70, deal["profit"])
         self.assertAlmostEqual(-2.66, deal["commission"])
         self.assertAlmostEqual(-0.25, deal["fee"])
+        self.assertAlmostEqual(4125.13, deal["open_price"])
+        self.assertAlmostEqual(0.46, deal["open_volume"])
 
 
 class MT5BotOwnershipTest(unittest.TestCase):

@@ -4528,8 +4528,8 @@ def sync_closed_positions(
     """Sync MT5 position closures back to trade_orders.
 
     Called every live iteration. Finds open live orders whose MT5 position has
-    closed and repairs historical closed rows that predate the full-cost P&L
-    snapshot. Without this the risk manager's daily loss query is incomplete.
+    closed and reconciles older closed rows missing full costs or using the
+    submitted entry for R despite a confirmed fill at a different price.
     """
     rows = conn.execute(
         """
@@ -4542,7 +4542,14 @@ def sync_closed_positions(
                 status IN ('filled', 'pending_fill')
                 OR (
                     status = 'closed'
-                    AND json_extract(metadata_json, '$.broker_close_costs') IS NULL
+                    AND (
+                        json_extract(metadata_json, '$.broker_close_costs') IS NULL
+                        OR (
+                            json_extract(metadata_json, '$.pnl_r_entry_price') IS NULL
+                            AND json_extract(metadata_json, '$.broker_position_entry_price') > 0
+                            AND json_extract(metadata_json, '$.broker_position_entry_price') != entry_price
+                        )
+                    )
                 )
           )
         """,
@@ -4593,6 +4600,7 @@ def sync_closed_positions(
         close_price = deal["price"]
         closed_at = deal["time_iso"]
         opened_at = str(deal.get("open_time_iso") or row["opened_at"] or metadata.get("placed_at") or "")
+        broker_entry = deal.get("open_price") or metadata.get("broker_position_entry_price")
 
         # pnl_r: P&L divided by initial dollar risk.
         #
@@ -4605,9 +4613,10 @@ def sync_closed_positions(
         # → risk_amount  = stop_distance  × qty × implied_cs
         pnl_r: float | None = None
         try:
-            entry = float(row["entry_price"])
-            stop  = float(metadata.get("initial_stop_loss") or row["stop_loss"])
-            qty   = float(row["quantity"])
+            entry = float(broker_entry or row["entry_price"])
+            stop = float(metadata.get("initial_stop_loss") or row["stop_loss"])
+            qty = float(deal.get("open_volume") or metadata.get("initial_quantity") or row["quantity"])
+            closed_qty = float(deal.get("volume") or qty)
             close_px = float(deal["price"])
             side = str(row["side"])  # "buy" or "sell"
 
@@ -4618,8 +4627,8 @@ def sync_closed_positions(
             # Infer contract size from the deal's own profit figure.
             # deal["profit"] is the raw directional P&L (swap/commission separate).
             raw_profit = float(deal.get("profit_raw", deal["profit"]))
-            if abs(price_delta) > 1e-9 and qty > 0 and abs(raw_profit) > 1e-6:
-                implied_cs = raw_profit / (price_delta * qty)
+            if abs(price_delta) > 1e-9 and closed_qty > 0 and abs(raw_profit) > 1e-6:
+                implied_cs = raw_profit / (price_delta * closed_qty)
             else:
                 implied_cs = contract_size  # fall back to MT5 reported value
 
@@ -4633,6 +4642,8 @@ def sync_closed_positions(
             risk_amount = stop_distance * qty * abs(implied_cs)
             if risk_amount > 0:
                 pnl_r = round(pnl / risk_amount, 3)
+            if broker_entry is not None:
+                metadata["pnl_r_entry_price"] = entry
         except (TypeError, ValueError, ZeroDivisionError):
             pass
 

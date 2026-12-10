@@ -3055,6 +3055,33 @@ class TestSyncClosedPositions(unittest.TestCase):
         row = self._conn.execute("SELECT pnl_r FROM trade_orders WHERE id='ord-6'").fetchone()
         self.assertAlmostEqual(2.0, row["pnl_r"], places=2)
 
+    def test_pnl_r_reconciles_a_closed_trade_using_the_confirmed_fill(self):
+        self._insert_order("ftmo-win", broker_order_id="315151982", status="closed")
+        self._conn.execute(
+            """UPDATE trade_orders SET entry_price=3734.53, stop_loss=3717.91,
+               quantity=0.05, pnl=254.09, pnl_r=3.053,
+               metadata_json=json_set(metadata_json, '$.initial_stop_loss', 3717.91,
+                    '$.broker_position_entry_price', 3734.45, '$.broker_close_costs', json('{}'))
+               WHERE id='ftmo-win'"""
+        )
+        closed_deal = {
+            "open_price": 3734.45, "open_volume": 0.05, "volume": 0.05,
+            "price": 3785.32, "profit": 254.35, "commission": -0.26,
+            "time_iso": datetime.now(UTC).isoformat(),
+        }
+        client = _fake_client(closed_deal=closed_deal)
+
+        self._run(client)
+        self._run(client)
+
+        row = self._conn.execute("SELECT * FROM trade_orders WHERE id='ftmo-win'").fetchone()
+        self.assertEqual(3734.53, row["entry_price"])
+        self.assertEqual(254.09, row["pnl"])
+        self.assertEqual(3.072, row["pnl_r"])
+        self.assertEqual(3734.45, json.loads(row["metadata_json"])["pnl_r_entry_price"])
+        client.get_closed_deal_for_position.assert_called_once_with("315151982")
+        self.assertEqual(0, self._conn.execute("SELECT COUNT(*) FROM alert_events").fetchone()[0])
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # candidates_after_live_fvg_trade_count
