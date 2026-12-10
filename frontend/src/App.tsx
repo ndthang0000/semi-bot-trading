@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect } from "react";
-import { authFetch, clearStoredRefreshToken, getStoredRefreshToken, refreshAccessToken } from "./api/auth";
+import { clearStoredRefreshToken, getStoredRefreshToken, refreshAccessToken } from "./api/auth";
+import { fetchJournalTrades, JOURNAL_TRADE_QUERY_KEY } from "./api/chart";
 import { BlackoutBanner, useNewsData } from "./components/NewsWidget";
 import { AppHotkeys } from "./components/AppHotkeys";
 import { CalmResetMonitor } from "./components/CalmResetMonitor";
@@ -13,7 +14,6 @@ import { ChartPage } from "./pages/ChartPage";
 import { JournalPage } from "./pages/JournalPage";
 import { useAuthStore } from "./store/authStore";
 import { useNavigationStore } from "./store/navigationStore";
-import type { TradeHistoryResponse } from "./types";
 
 const WeeklyJournalPage = lazy(() =>
   import("./pages/WeeklyJournalPage").then((module) => ({ default: module.WeeklyJournalPage })),
@@ -54,18 +54,17 @@ export function App() {
 
   return <AppShell />;
 }
-
 function AppShell() {
   const activePage = useNavigationStore((s) => s.activePage);
   const setPage = useNavigationStore((s) => s.setPage);
   const newsData = useNewsData();
-  const { data: weeklyReviewTrades } = useQuery({
-    queryKey: ["weekly-review-gate"],
-    queryFn: fetchWeeklyReviewTrades,
+  const { data: journal } = useQuery({
+    queryKey: JOURNAL_TRADE_QUERY_KEY,
+    queryFn: ({ signal }) => fetchJournalTrades(signal),
     refetchInterval: 60_000,
     staleTime: 15_000,
   });
-  const weeklyReviewGate = buildWeeklyReviewGate(weeklyReviewTrades ?? []);
+  const weeklyReviewGate = buildWeeklyReviewGate(journal?.trades ?? []);
 
   useEffect(() => {
     if (weeklyReviewGate.active && activePage !== "journal" && activePage !== "calm" && activePage !== "weekly-journal") {
@@ -97,14 +96,4 @@ function AppShell() {
       </div>
     </div>
   );
-}
-
-async function fetchWeeklyReviewTrades() {
-  const response = await authFetch("/api/trades?limit=500&backtest=false&sort=opened_at_desc");
-  if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    throw new Error(body?.detail ?? `Weekly review gate failed with ${response.status}`);
-  }
-  const payload: TradeHistoryResponse = await response.json();
-  return payload.trades ?? [];
 }

@@ -257,8 +257,30 @@ export async function deleteTradeReviewAttachment(tradeOrderId: string, attachme
   }
 }
 
-export async function fetchJournalPatterns(backtest = false): Promise<JournalPatternsResponse> {
-  const response = await authFetch(`/api/journal/patterns?backtest=${String(backtest)}`);
+const JOURNAL_TRADE_PARAMS = "limit=500&backtest=false";
+export const JOURNAL_TRADE_QUERY_KEY = ["journal-trades", JOURNAL_TRADE_PARAMS] as const;
+
+export async function fetchJournalTrades(signal?: AbortSignal): Promise<TradeHistoryResponse> {
+  const readPage = async (offset: number): Promise<TradeHistoryResponse> => {
+    const response = await authFetch(`/api/trades?${JOURNAL_TRADE_PARAMS}&offset=${offset}`, { signal });
+    if (!response.ok) throw new Error(`Failed to load trades (${response.status})`);
+    return response.json();
+  };
+  const first = await readPage(0);
+  const trades = new Map(first.trades.map((trade) => [trade.id, trade]));
+  for (let offset = first.trades.length; offset > 0 && offset < first.total;) {
+    const page = await readPage(offset);
+    if (!page.trades.length) break;
+    for (const trade of page.trades) trades.set(trade.id, trade);
+    offset += page.trades.length;
+  }
+  return { ...first, trades: [...trades.values()] };
+}
+
+export async function fetchJournalPatterns(backtest = false, accounts: string[] = []): Promise<JournalPatternsResponse> {
+  const params = new URLSearchParams({ backtest: String(backtest) });
+  for (const account of accounts) params.append("account_label", account);
+  const response = await authFetch(`/api/journal/patterns?${params}`);
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     throw new Error(body?.detail ?? `Journal patterns failed with ${response.status}`);

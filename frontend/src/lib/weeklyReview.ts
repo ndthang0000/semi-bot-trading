@@ -23,15 +23,14 @@ export function buildWeeklyReviewGate(trades: TradeOrder[], now: Date = new Date
     || (nowWeekday === 5 && hcmTimeOfDayMs(now) >= SATURDAY_REVIEW_START_MS);
 
   const dueGroups = groupTradesForReview(trades)
-    .filter((group) => {
-      const trade = group.representative;
-      return trade.closed_at && trade.pnl_r !== null && !isTradeReviewComplete(group.review);
-    })
-    .filter((group) => {
-      const trade = group.representative;
-      const closedDay = hcmDayNumber(new Date(trade.closed_at!));
-      if (closedDay < nowWeekStart) return true;
-      return currentWeekDue && closedDay >= nowWeekStart && closedDay <= nowDay;
+    .flatMap((group) => {
+      if (isTradeReviewComplete(group.review)) return [];
+      const completed = group.trades.find((trade) => {
+        if (!trade.closed_at || trade.pnl_r === null) return false;
+        const closedDay = hcmDayNumber(new Date(trade.closed_at));
+        return closedDay < nowWeekStart || (currentWeekDue && closedDay >= nowWeekStart && closedDay <= nowDay);
+      });
+      return completed ? [{ ...group, representative: { ...completed, review: group.review } }] : [];
     })
     .sort((a, b) => String(a.representative.closed_at).localeCompare(String(b.representative.closed_at)));
   const dueTrades = dueGroups.map((group) => group.representative);

@@ -101,6 +101,15 @@ describe("trade review groups", () => {
     expect(groupTradesForReview([first, second])).toHaveLength(2);
   });
 
+  it("keeps different M15 signals on the same Line in separate review groups", () => {
+    const orders = [
+      { ...trade("ftmo", "FTMO 10K", "same-line"), review_signal_at: "2026-12-09T15:00:00Z" },
+      { ...trade("exness-later", "Exness Demo USD", "same-line"), review_signal_at: "2026-12-09T15:15:00Z" },
+      { ...trade("exness-same", "Exness Demo USD", "same-line"), review_signal_at: "2026-12-09T15:00:00Z" },
+    ].map((order) => ({ ...order, playbook: "line_reaction_v1" }));
+    expect(groupTradesForReview(orders).map((group) => group.trades.length).sort()).toEqual([1, 2]);
+  });
+
   it("shares an existing sibling review with the representative", () => {
     const exness = trade("exness", "Exness Personal", "setup-1");
     exness.review = review(exness.id);

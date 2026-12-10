@@ -232,6 +232,7 @@ export type TradeOrder = {
   stop_loss: number | null;
   take_profit: Array<number | { price?: number }>;
   quantity: number;
+  created_at?: string;
   opened_at: string | null;
   closed_at: string | null;
   close_price: number | null;
@@ -242,6 +243,8 @@ export type TradeOrder = {
   metadata: Record<string, unknown>;
   manual_ai_plan_status?: string | null;
   manual_ai_expires_at?: string | null;
+  review_signal_at?: string | null;
+  line_reaction_status?: string | null;
   chart_index?: number | null;
   review?: TradeReview | null;
 };

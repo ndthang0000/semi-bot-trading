@@ -4,7 +4,7 @@ export type TradeLifecycleStatus = "pending" | "open" | "closed" | "expired" | "
 
 type LifecycleTrade = Pick<
   TradeOrder,
-  "status" | "closed_at" | "pnl_r" | "manual_ai_plan_status" | "manual_ai_expires_at"
+  "status" | "closed_at" | "pnl_r" | "manual_ai_plan_status" | "manual_ai_expires_at" | "line_reaction_status"
 >;
 
 type TakeProfitTrade = Pick<TradeOrder, "take_profit">;
@@ -22,6 +22,15 @@ export function firstTakeProfitPrice(trade: TakeProfitTrade): number | null {
   return takeProfitPrices(trade)[0] ?? null;
 }
 
+export function journalEntryPrice(trade: Pick<TradeOrder, "entry_price" | "metadata">): number | null {
+  const fill = trade.metadata?.broker_position_entry_price;
+  return typeof fill === "number" && Number.isFinite(fill) && fill > 0 ? fill : trade.entry_price;
+}
+
+export function journalOrderTime(trade: Pick<TradeOrder, "opened_at" | "created_at" | "closed_at">): string | null {
+  return trade.opened_at ?? trade.created_at ?? trade.closed_at;
+}
+
 function cancelledAtBrokerExpiry(trade: LifecycleTrade): boolean {
   if (!trade.closed_at || !trade.manual_ai_expires_at) return false;
   const closedAt = Date.parse(trade.closed_at);
@@ -36,8 +45,9 @@ export function tradeLifecycleStatus(trade: LifecycleTrade): TradeLifecycleStatu
 
   if (["closed", "stopped", "target_hit", "time_exit"].includes(orderStatus)) return "closed";
   if (orderStatus === "filled") return trade.closed_at ? "closed" : "open";
+  if (orderStatus === "expired") return "expired";
   if (orderStatus === "cancelled") {
-    return planStatus === "expired" || cancelledAtBrokerExpiry(trade) ? "expired" : "cancelled";
+    return planStatus === "expired" || trade.line_reaction_status === "expired" || cancelledAtBrokerExpiry(trade) ? "expired" : "cancelled";
   }
   if (planStatus === "expired") return "expired";
   if (["failed", "rejected"].includes(orderStatus) || planStatus === "rejected") return "failed";

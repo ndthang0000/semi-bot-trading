@@ -6,7 +6,9 @@ import {
   createTradeReviewAttachment,
   deleteTradeReviewAttachment,
   fetchJournalPatterns,
+  fetchJournalTrades,
   fetchTradeReviewAttachments,
+  JOURNAL_TRADE_QUERY_KEY,
   updateTradeReview,
 } from "../api/chart";
 import { authFetch } from "../api/auth";
@@ -16,6 +18,8 @@ import { filterTradeReviewGroupsByAccounts, groupAccountExecutions, groupTradesF
 import { isTradeReviewComplete, type WeeklyReviewGateState } from "../lib/weeklyReview";
 import {
   firstTakeProfitPrice,
+  journalEntryPrice,
+  journalOrderTime,
   takeProfitPrices,
   tradeLifecycleBadgeClass,
   tradeLifecycleLabel,
@@ -26,7 +30,6 @@ import type {
   JournalPatternRow,
   OperatorReview,
   StrategyReview,
-  TradeHistoryResponse,
   TradeOrder,
   TradeReview,
   TradeReviewAttachment,
@@ -109,12 +112,6 @@ const MISTAKE_OPTIONS = [
   "early_entry", "late_entry", "wrong_direction", "ignored_bias",
   "ignored_regime", "overtraded", "moved_sl", "sized_wrong", "fomo",
 ];
-
-async function fetchTrades(params: URLSearchParams): Promise<TradeHistoryResponse> {
-  const res = await authFetch(`/api/trades?${params}`);
-  if (!res.ok) throw new Error("Failed to fetch trades");
-  return res.json();
-}
 
 function fmt(iso: string | null): string {
   if (!iso) return "-";
@@ -213,7 +210,6 @@ function DetailPanel({ trade, group, reviewTargetId, onClose, onSaved }: {
     }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["journal-trades"] });
-      qc.invalidateQueries({ queryKey: ["weekly-review-gate"] });
       qc.invalidateQueries({ queryKey: ["journal-patterns"] });
       setDirty(false);
       onSaved();
@@ -237,12 +233,13 @@ function DetailPanel({ trade, group, reviewTargetId, onClose, onSaved }: {
   });
 
   const firstTakeProfit = firstTakeProfitPrice(trade);
+  const entry = journalEntryPrice(trade);
   const originalStopLoss = metaNumber(trade.metadata, "initial_stop_loss") ?? trade.stop_loss;
   const currentStopLoss = metaNumber(trade.metadata, "current_stop_loss") ?? trade.stop_loss;
   const stopWasMoved = originalStopLoss !== null && currentStopLoss !== null
     && Math.abs(originalStopLoss - currentStopLoss) > 1e-6;
-  const rr = firstTakeProfit !== null && trade.entry_price !== null && originalStopLoss !== null
-    ? Math.abs((firstTakeProfit - trade.entry_price) / (trade.entry_price - originalStopLoss))
+  const rr = firstTakeProfit !== null && entry !== null && originalStopLoss !== null && entry !== originalStopLoss
+    ? Math.abs((firstTakeProfit - entry) / (entry - originalStopLoss))
     : null;
   const lifecycleStatus = tradeLifecycleStatus(trade);
 
@@ -288,7 +285,8 @@ function DetailPanel({ trade, group, reviewTargetId, onClose, onSaved }: {
           ["Status", tradeLifecycleLabel(lifecycleStatus)],
           ...(trade.manual_ai_expires_at ? [["Limit expires", fmt(trade.manual_ai_expires_at)] as [string, string]] : []),
           ["Direction", trade.direction ?? trade.side],
-          ["Entry", trade.entry_price?.toFixed(2) ?? "-"],
+          ["Entry", entry?.toFixed(2) ?? "-"],
+          ...(!trade.opened_at ? [["Placed", fmt(trade.created_at ?? null)] as [string, string]] : []),
           ["Volume", `${trade.quantity.toLocaleString("en", { maximumFractionDigits: 4 })} lot`],
           ["Original Stop Loss", originalStopLoss?.toFixed(2) ?? "-"],
           ...(stopWasMoved ? [["Current Stop Loss", currentStopLoss?.toFixed(2) ?? "-"] as [string, string]] : []),
@@ -410,7 +408,7 @@ function AccountExecutions({ group }: { group: TradeReviewGroup }) {
             </div>
             <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
               <span className="text-slate-600">Volume</span><span className="text-right text-slate-300">{execution.quantity.toLocaleString("en", { maximumFractionDigits: 4 })} lot</span>
-              <span className="text-slate-600">Entry</span><span className="text-right text-slate-300">{execution.entry_price?.toFixed(2) ?? "-"}</span>
+              <span className="text-slate-600">Entry</span><span className="text-right text-slate-300">{journalEntryPrice(execution)?.toFixed(2) ?? "-"}</span>
               <span className="text-slate-600">Close</span><span className="text-right text-slate-300">{execution.close_price?.toFixed(2) ?? "-"}</span>
             </div>
           </div>
@@ -717,12 +715,14 @@ function FilterBar({
   playbooks,
   statusCounts,
   onChange,
+  accountsOnly = false,
 }: {
   filters: Filters;
   accounts: string[];
   playbooks: string[];
   statusCounts: Record<TradeLifecycleStatus, number>;
   onChange: (f: Filters) => void;
+  accountsOnly?: boolean;
 }) {
   const accountMenu = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
@@ -742,7 +742,7 @@ function FilterBar({
     ? "All accounts"
     : selectedAccounts.length === 1 ? selectedAccounts[0] : `${selectedAccounts.length} accounts selected`;
   const activeCount = Number(selectedAccounts.length > 0)
-    + Object.entries(otherFilters).filter(([key, value]) => value !== DEFAULT_FILTERS[key as keyof Filters]).length;
+    + (accountsOnly ? 0 : Object.entries(otherFilters).filter(([key, value]) => value !== DEFAULT_FILTERS[key as keyof Filters]).length);
   // Keep the filter bar resilient while Vite swaps component versions during HMR.
   // The production render always provides statusCounts, but an older mounted caller
   // can briefly omit the new prop during a hot update.
@@ -759,7 +759,7 @@ function FilterBar({
         <button
           className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-slate-500 transition hover:bg-white/5 hover:text-slate-300 disabled:opacity-30"
           disabled={activeCount === 0}
-          onClick={() => onChange(DEFAULT_FILTERS)}
+          onClick={() => onChange(accountsOnly ? { ...filters, accounts: [] } : DEFAULT_FILTERS)}
           type="button"
         >
           <RotateCcw size={12} /> Reset
@@ -808,7 +808,7 @@ function FilterBar({
             </div>
           </details>
         </div>
-        <div className="min-w-0">
+        <div className={accountsOnly ? "hidden" : "min-w-0"}>
           <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-600">Playbook</div>
           <div className="flex flex-wrap gap-1.5">
             <button className={btnCls(filters.playbook === "all")} onClick={() => set("playbook", "all")} type="button">All playbooks</button>
@@ -825,7 +825,7 @@ function FilterBar({
             ))}
           </div>
         </div>
-        <div className="min-w-0">
+        <div className={accountsOnly ? "hidden" : "min-w-0"}>
           <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-600">Order lifecycle</div>
           <div className="flex flex-wrap gap-1.5">
             {STATUS_FILTERS.map(({ value, label }) => {
@@ -835,7 +835,11 @@ function FilterBar({
                 <button
                   key={value}
                   className={`whitespace-nowrap rounded border px-2 py-1 text-xs transition ${value === "all" ? "border-ink-600" : tradeLifecycleBadgeClass(value)} ${active ? "ring-1 ring-cyan-300 brightness-125" : "opacity-60 hover:opacity-100"}`}
-                  onClick={() => set("status", value)}
+                  onClick={() => onChange({
+                    ...filters,
+                    status: value,
+                    outcome: value === "pending" || value === "open" ? "all" : filters.outcome,
+                  })}
                   type="button"
                 >
                   {label} <span className="ml-1 tabular-nums opacity-60">{count}</span>
@@ -846,9 +850,9 @@ function FilterBar({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-ink-700/60 pt-2">
+      <div className={accountsOnly ? "hidden" : "flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-ink-700/60 pt-2"}>
         {[
-          ["outcome", "Outcome", [["all", "All"], ["win", "Win"], ["loss", "Loss"]]],
+          ["outcome", "Outcome", [["all", "All"], ["win", "Win"], ["loss", "Loss"], ["breakeven", "Break even"]]],
           ["direction", "Direction", [["all", "All"], ["long", "Long"], ["short", "Short"]]],
           ["reviewed", "Reviewed", [["all", "All"], ["yes", "Yes"], ["no", "No"]]],
         ].map(([key, label, options]) => (
@@ -864,13 +868,13 @@ function FilterBar({
   );
 }
 
-function TradeRow({ group, showGroupContext, selected, onClick }: {
+function TradeRow({ trade, group, showGroupContext, selected, onClick }: {
+  trade: TradeOrder;
   group: TradeReviewGroup;
   showGroupContext: boolean;
   selected: boolean;
   onClick: () => void;
 }) {
-  const trade = group.representative;
   const reviewed = isTradeReviewComplete(group.review);
   const accountLabel = trade.account_label || "Default";
   const accountExecutions = groupAccountExecutions(group);
@@ -885,7 +889,7 @@ function TradeRow({ group, showGroupContext, selected, onClick }: {
       onClick={onClick}
       className={`cursor-pointer border-b border-ink-700/50 text-xs transition-colors ${selected ? "bg-blue-600/10" : "hover:bg-ink-800"}`}
     >
-      <td className="whitespace-nowrap px-3 py-2 text-slate-400">{fmt(trade.opened_at)}</td>
+      <td className="whitespace-nowrap px-3 py-2 text-slate-400">{fmt(journalOrderTime(trade))}</td>
       <td className="whitespace-nowrap px-3 py-2">
         <span
           className={`inline-block max-w-40 truncate rounded border px-1.5 py-0.5 align-middle text-[11px] font-semibold ${accountBadgeClass(accountLabel)}`}
@@ -911,7 +915,7 @@ function TradeRow({ group, showGroupContext, selected, onClick }: {
       <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-slate-400">
         {trade.quantity.toLocaleString("en", { maximumFractionDigits: 4 })}
       </td>
-      <td className="px-3 py-2 text-slate-400">{trade.entry_price?.toFixed(2) ?? "-"}</td>
+      <td className="px-3 py-2 text-slate-400">{journalEntryPrice(trade)?.toFixed(2) ?? "-"}</td>
       <td className="whitespace-nowrap px-3 py-2 text-slate-400" title={stopWasMoved ? `Original ${originalStopLoss?.toFixed(2)} · Current ${currentStopLoss?.toFixed(2)}` : "Original Stop Loss"}>
         {originalStopLoss?.toFixed(2) ?? "-"}
         {stopWasMoved ? <span className="ml-1 text-[10px] text-cyan-300">→ {currentStopLoss?.toFixed(2)}</span> : null}
@@ -941,10 +945,11 @@ function TradeRow({ group, showGroupContext, selected, onClick }: {
   );
 }
 
-function PatternsTab() {
-  const { data, isLoading } = useQuery({
-    queryKey: ["journal-patterns", false],
-    queryFn: () => fetchJournalPatterns(false),
+function PatternsTab({ accounts }: { accounts: string[] }) {
+  const selected = [...accounts].sort();
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ["journal-patterns", false, selected],
+    queryFn: () => fetchJournalPatterns(false, selected),
     staleTime: 30_000,
   });
   const groups = data?.groups ?? {};
@@ -958,6 +963,7 @@ function PatternsTab() {
     ["Stop Source", groups.stop_source ?? []],
   ];
   if (isLoading) return <div className="p-4 text-sm text-slate-500">Loading patterns...</div>;
+  if (isError) return <div role="alert" className="p-4 text-sm text-red-400">Failed to load patterns.</div>;
   return (
     <div className="grid grid-cols-1 gap-4 p-4 xl:grid-cols-2">
       {tables.map(([title, rows]) => (
@@ -997,17 +1003,13 @@ function PatternsTab() {
 export function JournalPage({ weeklyReviewGate }: { weeklyReviewGate?: WeeklyReviewGateState }) {
   const [tab, setTab] = useState<JournalTab>(weeklyReviewGate?.active ? "queue" : "trades");
   const [filters, setFilters] = useState<Filters>(readJournalFilters);
-  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
+  const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
   const qc = useQueryClient();
   const reviewGateActive = weeklyReviewGate?.active === true;
 
-  const params = new URLSearchParams({ limit: "500", backtest: "false" });
-  if (filters.outcome !== "all") params.set("outcome", filters.outcome);
-  if (filters.direction !== "all") params.set("side", filters.direction);
-
-  const { data, isLoading } = useQuery({
-    queryKey: ["journal-trades", params.toString()],
-    queryFn: () => fetchTrades(params),
+  const { data, isLoading, isError } = useQuery({
+    queryKey: JOURNAL_TRADE_QUERY_KEY,
+    queryFn: ({ signal }) => fetchJournalTrades(signal),
     staleTime: 15_000,
   });
   const { data: registeredAccounts } = useQuery({
@@ -1021,23 +1023,28 @@ export function JournalPage({ weeklyReviewGate }: { weeklyReviewGate?: WeeklyRev
   }, [filters]);
 
   const allGroups = useMemo(() => groupTradesForReview(data?.trades ?? []), [data?.trades]);
+  const requiredQueue = tab === "queue" && reviewGateActive;
+  const activeFilters = requiredQueue ? DEFAULT_FILTERS : filters;
   const accountGroups = useMemo(
-    () => filterTradeReviewGroupsByAccounts(allGroups, filters.accounts),
-    [allGroups, filters.accounts],
+    () => filterTradeReviewGroupsByAccounts(allGroups, activeFilters.accounts),
+    [allGroups, activeFilters.accounts],
   );
-  const reviewGateGroupIds = weeklyReviewGate?.dueGroupIds ?? null;
-  const baseGroups = useMemo(() => {
-    return accountGroups.filter((group) => {
-      const trade = group.representative;
-      const reviewed = isTradeReviewComplete(group.review);
-      if ((reviewGateActive || tab === "queue") && reviewGateGroupIds && !reviewGateGroupIds.has(group.id)) return false;
-      if (tab === "queue" && (!trade.closed_at || trade.pnl_r === null)) return false;
-      if (tab === "queue" && reviewed) return false;
-      if (filters.reviewed === "yes" && !reviewed) return false;
-      if (filters.reviewed === "no" && reviewed) return false;
-      return true;
+  const dueExecutions = new Set(weeklyReviewGate?.dueTrades.map((trade) => trade.id));
+  const rows = accountGroups.flatMap((group) => {
+    const reviewed = isTradeReviewComplete(group.review);
+    if ((tab === "queue" || activeFilters.reviewed === "no") && reviewed) return [];
+    if (activeFilters.reviewed === "yes" && !reviewed) return [];
+    const matching = group.trades.filter((trade) => {
+      if (activeFilters.playbook !== "all" && trade.playbook !== activeFilters.playbook) return false;
+      if (activeFilters.direction !== "all" && trade.direction !== activeFilters.direction) return false;
+      if (activeFilters.outcome === "win" && !(trade.pnl_r !== null && trade.pnl_r > 0)) return false;
+      if (activeFilters.outcome === "loss" && !(trade.pnl_r !== null && trade.pnl_r < 0)) return false;
+      if (activeFilters.outcome === "breakeven" && trade.pnl_r !== 0) return false;
+      return tab !== "queue" || (trade.closed_at && trade.pnl_r !== null && (!requiredQueue || dueExecutions.has(trade.id)));
     });
-  }, [accountGroups, filters.reviewed, reviewGateActive, reviewGateGroupIds, tab]);
+    const displayed = tab === "queue" ? matching.slice(0, 1) : matching;
+    return displayed.map((trade) => ({ id: tab === "queue" ? group.id : trade.id, group, trade: { ...trade, review: group.review } }));
+  }).sort((a, b) => (journalOrderTime(b.trade) ?? "").localeCompare(journalOrderTime(a.trade) ?? ""));
   const accounts = useMemo(
     () => Array.from(new Set([
       ...(registeredAccounts ?? []),
@@ -1050,23 +1057,10 @@ export function JournalPage({ weeklyReviewGate }: { weeklyReviewGate?: WeeklyRev
     () => Array.from(new Set((data?.trades ?? []).map((trade) => trade.playbook))).sort(),
     [data?.trades],
   );
-  const statusCounts = useMemo(() => {
-    const counts: Record<TradeLifecycleStatus, number> = { pending: 0, open: 0, closed: 0, expired: 0, cancelled: 0, failed: 0 };
-    for (const group of baseGroups) {
-      const trade = group.representative;
-      if (filters.playbook !== "all" && trade.playbook !== filters.playbook) continue;
-      counts[tradeLifecycleStatus(trade)] += 1;
-    }
-    return counts;
-  }, [baseGroups, filters.playbook]);
-  const groups = useMemo(() => baseGroups.filter((group) => {
-    const trade = group.representative;
-    if (filters.playbook !== "all" && trade.playbook !== filters.playbook) return false;
-    if (filters.status !== "all" && tradeLifecycleStatus(trade) !== filters.status) return false;
-    return true;
-  }), [baseGroups, filters.playbook, filters.status]);
-
-  const selectedFresh = selectedGroupId ? (groups.find((group) => group.id === selectedGroupId) ?? null) : null;
+  const statusCounts: Record<TradeLifecycleStatus, number> = { pending: 0, open: 0, closed: 0, expired: 0, cancelled: 0, failed: 0 };
+  for (const row of rows) statusCounts[tradeLifecycleStatus(row.trade)] += 1;
+  const visibleRows = rows.filter(({ trade }) => activeFilters.status === "all" || tradeLifecycleStatus(trade) === activeFilters.status);
+  const selectedFresh = tab === "patterns" ? null : visibleRows.find((row) => row.id === selectedRowId);
   const title = reviewGateActive ? "Weekly Review Required" : "Trade Journal";
 
   return (
@@ -1074,7 +1068,7 @@ export function JournalPage({ weeklyReviewGate }: { weeklyReviewGate?: WeeklyRev
       <div className={`flex min-w-0 flex-col ${selectedFresh ? "w-full xl:w-[54%]" : "w-full"} transition-all`}>
         <div className="border-b border-ink-700 bg-ink-900 px-4 py-3">
           <h1 className="text-sm font-semibold">{title}</h1>
-          <div className="text-xs text-slate-500">{reviewGateActive ? `${weeklyReviewGate?.dueCount ?? groups.length} trade setups need human review` : `${groups.length} trade setups`}</div>
+          <div className="text-xs text-slate-500">{reviewGateActive ? `${weeklyReviewGate?.dueCount ?? visibleRows.length} trade setups need human review` : tab === "trades" ? `${visibleRows.length} orders` : tab === "queue" ? `${visibleRows.length} trade setups` : null}</div>
         </div>
         {reviewGateActive ? (
           <div className="border-b border-cyan-400/25 bg-cyan-400/[0.08] px-4 py-3 text-xs leading-relaxed text-cyan-50">
@@ -1098,15 +1092,20 @@ export function JournalPage({ weeklyReviewGate }: { weeklyReviewGate?: WeeklyRev
           ))}
         </div>
         {tab === "patterns" ? (
-          <PatternsTab />
+          <>
+            <FilterBar filters={filters} accounts={accounts} playbooks={playbooks} statusCounts={statusCounts} onChange={setFilters} accountsOnly />
+            <div className="flex-1 overflow-auto"><PatternsTab accounts={filters.accounts} /></div>
+          </>
         ) : (
           <>
-            <FilterBar filters={filters} accounts={accounts} playbooks={playbooks} statusCounts={statusCounts} onChange={setFilters} />
+            {requiredQueue ? null : <FilterBar filters={filters} accounts={accounts} playbooks={playbooks} statusCounts={statusCounts} onChange={setFilters} />}
             <div className="flex-1 overflow-auto">
               {isLoading ? (
                 <div className="flex h-32 items-center justify-center text-sm text-slate-500">Loading...</div>
-              ) : groups.length === 0 ? (
-                <div className="flex h-32 items-center justify-center text-sm text-slate-600">No trade setups found</div>
+              ) : isError ? (
+                <div role="alert" className="p-4 text-sm text-red-400">Failed to load trades.</div>
+              ) : visibleRows.length === 0 ? (
+                <div className="flex h-32 items-center justify-center text-sm text-slate-600">No matching orders</div>
               ) : (
                 <table className="w-full min-w-[1140px]">
                   <thead>
@@ -1126,13 +1125,14 @@ export function JournalPage({ weeklyReviewGate }: { weeklyReviewGate?: WeeklyRev
                     </tr>
                   </thead>
                   <tbody>
-                    {groups.map((group) => (
+                    {visibleRows.map(({ id, group, trade }) => (
                       <TradeRow
-                        key={group.id}
+                        key={id}
+                        trade={trade}
                         group={group}
                         showGroupContext={tab === "queue"}
-                        selected={selectedFresh?.id === group.id}
-                        onClick={() => setSelectedGroupId(selectedFresh?.id === group.id ? null : group.id)}
+                        selected={selectedFresh?.id === id}
+                        onClick={() => setSelectedRowId(selectedFresh?.id === id ? null : id)}
                       />
                     ))}
                   </tbody>
@@ -1146,10 +1146,10 @@ export function JournalPage({ weeklyReviewGate }: { weeklyReviewGate?: WeeklyRev
       {selectedFresh ? (
         <div className="fixed inset-0 z-50 w-full bg-ink-900 xl:static xl:z-auto xl:w-[46%] xl:min-w-[480px] xl:flex-shrink-0">
           <DetailPanel
-            trade={selectedFresh.representative}
-            group={selectedFresh}
-            reviewTargetId={selectedFresh.review?.trade_order_id ?? selectedFresh.representative.id}
-            onClose={() => setSelectedGroupId(null)}
+            trade={selectedFresh.trade}
+            group={selectedFresh.group}
+            reviewTargetId={selectedFresh.group.review?.trade_order_id ?? allGroups.find((group) => group.id === selectedFresh.group.id)?.representative.id ?? selectedFresh.trade.id}
+            onClose={() => setSelectedRowId(null)}
             onSaved={() => qc.invalidateQueries({ queryKey: ["journal-trades"] })}
           />
         </div>

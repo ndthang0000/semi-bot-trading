@@ -1,8 +1,12 @@
 import type { TradeOrder, TradeReview, TradeReviewGroup } from "../types";
+import { journalOrderTime } from "./journalTrade";
 
 export function tradeReviewGroupId(trade: TradeOrder): string {
   const executionGroupId = trade.metadata?.execution_group_id;
   if (typeof executionGroupId === "string" && executionGroupId.trim()) {
+    if (trade.playbook === "line_reaction_v1" && trade.review_signal_at) {
+      return `${trade.source}:${trade.playbook}:${executionGroupId}:${trade.review_signal_at}`;
+    }
     return `${trade.source}:${trade.playbook}:${executionGroupId}`;
   }
   return `order:${trade.id}`;
@@ -65,9 +69,9 @@ function preferredReview(trades: TradeOrder[]): TradeReview | null {
 
 function compareRepresentativePriority(a: TradeOrder, b: TradeOrder): number {
   const priority = (trade: TradeOrder) =>
-    (isFtmo(trade) ? 100 : 0)
-    + (trade.pnl_r !== null ? 40 : 0)
-    + (trade.opened_at ? 20 : 0)
+    (trade.closed_at && trade.pnl_r !== null ? 100 : 0)
+    + (trade.opened_at ? 30 : 0)
+    + (isFtmo(trade) ? 15 : 0)
     + (trade.review ? 10 : 0);
   return priority(b) - priority(a) || tradeTime(b).localeCompare(tradeTime(a));
 }
@@ -83,5 +87,5 @@ function isFtmo(trade: TradeOrder): boolean {
 }
 
 function tradeTime(trade: TradeOrder): string {
-  return trade.opened_at ?? trade.closed_at ?? "";
+  return journalOrderTime(trade) ?? "";
 }

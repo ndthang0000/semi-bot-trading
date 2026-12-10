@@ -1095,6 +1095,26 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(support["total_r"], 1.0)
         self.assertEqual(no_intervention["trades"], 1)
 
+    def test_journal_patterns_uses_a_shared_review_when_filtering_to_the_other_account(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            db_path = root / "test.sqlite3"
+            config_path = root / "trading.toml"
+            write_test_config(config_path, db_path)
+            seed_live_account_trade_data(db_path)
+            client = authenticated_test_client(root, config_path)
+            saved = client.put("/api/trades/order-ftmo/review", json={
+                "grade": "A", "verdict": "good_trade", "should_trade_again": "yes",
+                "strategy_review": {"strategy_tags": ["shared_setup"]},
+            })
+            self.assertEqual(200, saved.status_code, saved.text)
+            response = client.get("/api/journal/patterns", params={"account_label": "Exness Personal"})
+            self.assertEqual(200, response.status_code, response.text)
+            [pattern] = response.json()["groups"]["strategy_tags"]
+            self.assertEqual("shared_setup", pattern["key"])
+            self.assertEqual(1, pattern["trades"])
+            self.assertEqual(2.0, pattern["total_r"])
+
     def test_trade_history_supports_zone_reaction_and_sl_size_filters(self) -> None:
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -1234,6 +1254,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(200, pending.status_code)
         self.assertEqual(1, pending.json()["total"])
         self.assertEqual("pending_fill", pending.json()["trades"][0]["status"])
+        self.assertEqual(now, pending.json()["trades"][0]["created_at"])
         self.assertIsNone(pending.json()["trades"][0]["opened_at"])
         self.assertIsNone(pending.json()["trades"][0]["chart_index"])
         self.assertEqual("cancelled", cancelled.json()["trades"][0]["status"])

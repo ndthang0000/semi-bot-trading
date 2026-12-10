@@ -432,11 +432,12 @@ worker, risk manager hoặc execution:
   multi-account dung `manual_ai_plans.client_id`; bot order dung `candidate_id`
   da xac dinh. Order khong co group identity ro rang van review rieng, khong gom
   suy doan theo timestamp.
-- Journal uu tien FTMO lam execution dai dien. Tab Review Queue hien badge so
-  account va PnL R rieng de ho tro review; tab Trades giu mot account/PnL dai
-  dien cho gon. Panel chi tiet van hien card Entry/Close/Volume/PnL R rieng cho
-  tung account. Grade, verdict, structured review, note va screenshot chi luu
-  mot lan tren review owner cua setup.
+- Tab Trades hiển thị từng lệnh theo tài khoản. Pending Limit dùng giờ đặt
+  để hiển thị và sắp xếp. Entry và R:R dùng giá khớp MT5 khi có.
+- Review Queue gom các lệnh cùng setup dựa trên từng lệnh đã đóng. Với Line
+  Reaction, hai nến M15 kích hoạt khác nhau có hai review riêng. Grade, verdict,
+  structured review, note và screenshot lưu trên review của setup. Patterns
+  dùng bộ lọc tài khoản và đọc tag từ review chung của setup.
 - Weekly trade-review gate dem mot setup mot lan va duoc hoan tat neu bat ky
   execution trong group da co review hop le. PnL/statistics theo account van doc
   tung `trade_order`, khong bi gop.

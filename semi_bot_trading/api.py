@@ -100,6 +100,24 @@ from .volume_profile import (
 MAX_CHART_LIMIT = 15_000
 MAX_REVIEW_ATTACHMENT_BYTES = 5 * 1024 * 1024
 REVIEW_ATTACHMENT_KINDS = {"entry", "exit", "review", "manual"}
+TRADE_GROUP_JOINS = """
+    LEFT JOIN manual_ai_plans ON manual_ai_plans.id = (
+        SELECT plan.id FROM manual_ai_plans AS plan
+        WHERE plan.trade_idea_id = trade_orders.trade_idea_id
+          AND COALESCE(plan.account_label, '') = COALESCE(trade_orders.account_label, '')
+        ORDER BY plan.created_at DESC LIMIT 1
+    )
+    LEFT JOIN line_reaction_plans AS line_reaction_plan
+      ON trade_ideas.playbook = 'line_reaction_v1'
+     AND line_reaction_plan.id = json_extract(trade_orders.metadata_json, '$.candidate_id')
+"""
+TRADE_GROUP_FIELDS = """
+    COALESCE(manual_ai_plans.client_id, line_reaction_plan.client_group_id, line_reaction_plan.id) AS execution_group_id,
+    CASE WHEN trade_ideas.playbook = 'line_reaction_v1' THEN COALESCE(
+        json_extract(trade_orders.metadata_json, '$.candidate_metadata.line_signal.signal_close_time'),
+        json_extract(line_reaction_plan.signal_json, '$.signal_close_time')
+    ) END AS review_signal_at
+"""
 
 _http_bearer = HTTPBearer(auto_error=False)
 
@@ -1388,14 +1406,12 @@ def create_app(config_path: Path | str = DEFAULT_CONFIG_PATH, env_path: Path | s
                        trade_orders.account_label,
                        trade_orders.order_type, trade_orders.status, trade_orders.entry_price,
                        trade_orders.stop_loss, trade_orders.take_profit_json,
-                       trade_orders.quantity, trade_orders.opened_at, trade_orders.closed_at,
+                       trade_orders.quantity, trade_orders.opened_at, trade_orders.closed_at, trade_orders.created_at,
                        trade_orders.close_price, trade_orders.pnl, trade_orders.pnl_r,
                        trade_orders.hidden_on_chart, trade_orders.source, trade_orders.metadata_json,
                        trade_ideas.playbook, trade_ideas.direction,
-                       COALESCE(
-                           manual_ai_plans.client_id,
-                           COALESCE(line_reaction_plan.client_group_id, line_reaction_plan.id)
-                       ) AS execution_group_id,
+                       {TRADE_GROUP_FIELDS},
+                       line_reaction_plan.status AS line_reaction_status,
                        manual_ai_plans.status AS manual_ai_plan_status,
                        manual_ai_plans.expires_at AS manual_ai_expires_at,
                        trade_reviews.id AS review_id,
@@ -1417,20 +1433,10 @@ def create_app(config_path: Path | str = DEFAULT_CONFIG_PATH, env_path: Path | s
                        ) AS chart_index
                 FROM trade_orders
                 JOIN trade_ideas ON trade_ideas.id = trade_orders.trade_idea_id
-                LEFT JOIN manual_ai_plans ON manual_ai_plans.id = (
-                    SELECT plan.id
-                    FROM manual_ai_plans AS plan
-                    WHERE plan.trade_idea_id = trade_orders.trade_idea_id
-                      AND COALESCE(plan.account_label, '') = COALESCE(trade_orders.account_label, '')
-                    ORDER BY plan.created_at DESC
-                    LIMIT 1
-                )
-                LEFT JOIN line_reaction_plans AS line_reaction_plan
-                  ON trade_ideas.playbook = 'line_reaction_v1'
-                 AND line_reaction_plan.id = json_extract(trade_orders.metadata_json, '$.candidate_id')
+                {TRADE_GROUP_JOINS}
                 LEFT JOIN trade_reviews ON trade_reviews.trade_order_id = trade_orders.id
                 WHERE {where_sql}
-                ORDER BY {order_by}
+                ORDER BY {order_by}, trade_orders.id
                 LIMIT ? OFFSET ?
                 """,
                 [resolved_timeframe, *params, limit, offset],
@@ -1445,6 +1451,9 @@ def create_app(config_path: Path | str = DEFAULT_CONFIG_PATH, env_path: Path | s
                 {
                     **trade_order_row_to_chart(row),
                     "chart_index": int(row["chart_index"]) if row["chart_index"] is not None and int(row["chart_index"]) >= 0 else None,
+                    "created_at": row["created_at"],
+                    "review_signal_at": row["review_signal_at"],
+                    "line_reaction_status": row["line_reaction_status"],
                 }
                 for row in rows
             ],
@@ -1752,8 +1761,12 @@ def create_app(config_path: Path | str = DEFAULT_CONFIG_PATH, env_path: Path | s
         return {"deleted": True, "id": attachment_id}
 
     @app.get("/api/journal/patterns")
-    def journal_patterns(backtest: bool | None = Query(default=False), _: str = Depends(require_auth)) -> dict[str, Any]:
-        where = ["trade_orders.closed_at IS NOT NULL", "trade_orders.pnl_r IS NOT NULL"]
+    def journal_patterns(
+        backtest: bool | None = Query(default=False),
+        account_label: list[str] = Query(default=[]),
+        _: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        where = ["1 = 1"]
         params: list[Any] = []
         if backtest is True:
             where.append("trade_orders.source = 'backtest'")
@@ -1763,15 +1776,38 @@ def create_app(config_path: Path | str = DEFAULT_CONFIG_PATH, env_path: Path | s
             init_db(conn)
             rows = conn.execute(
                 f"""
-                SELECT trade_orders.pnl_r, trade_orders.metadata_json,
+                SELECT trade_orders.id, trade_orders.account_label, trade_orders.source, trade_orders.closed_at,
+                       trade_orders.pnl_r, trade_orders.metadata_json, trade_ideas.playbook, {TRADE_GROUP_FIELDS},
                        trade_reviews.metadata_json AS review_metadata_json
                 FROM trade_orders
+                JOIN trade_ideas ON trade_ideas.id = trade_orders.trade_idea_id
+                {TRADE_GROUP_JOINS}
                 LEFT JOIN trade_reviews ON trade_reviews.trade_order_id = trade_orders.id
                 WHERE {" AND ".join(where)}
+                ORDER BY COALESCE(trade_orders.opened_at, trade_orders.created_at) DESC, trade_orders.id
                 """,
                 params,
             ).fetchall()
-        return build_journal_patterns(rows)
+        selected = set(account_label)
+        keyed_rows = []
+        reviews = {}
+        for row in rows:
+            metadata = json_loads(row["metadata_json"], {})
+            metadata = metadata if isinstance(metadata, dict) else {}
+            candidate = metadata.get("candidate_metadata")
+            quick_order = candidate.get("quick_order_group_id") if isinstance(candidate, dict) else None
+            group = row["execution_group_id"] or quick_order or metadata.get("candidate_id") or row["id"]
+            key = (row["source"], row["playbook"], str(group), row["review_signal_at"])
+            keyed_rows.append((key, row))
+            if row["review_metadata_json"] is not None:
+                ftmo = "ftmo" in row["account_label"].lower()
+                if key not in reviews or (ftmo and not reviews[key][0]):
+                    reviews[key] = (ftmo, row["review_metadata_json"])
+        return build_journal_patterns([
+            {**dict(row), "review_metadata_json": reviews.get(key, (False, None))[1]}
+            for key, row in keyed_rows
+            if row["closed_at"] and row["pnl_r"] is not None and (not selected or row["account_label"] in selected)
+        ])
 
     @app.get("/api/weekly-journals")
     def list_weekly_journals(
