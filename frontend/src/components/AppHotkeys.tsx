@@ -50,9 +50,7 @@ const SHORTCUT_GROUPS = [
 export function AppHotkeys({ activePage, reviewLocked }: AppHotkeysProps) {
   const queryClient = useQueryClient();
   const setPage = useNavigationStore((state) => state.setPage);
-  const timeframe = useChartStore((state) => state.timeframe);
   const tradeVisibilityMode = useChartStore((state) => state.tradeVisibilityMode);
-  const setTimeframe = useChartStore((state) => state.setTimeframe);
   const setTradeVisibilityMode = useChartStore((state) => state.setTradeVisibilityMode);
   const selectedPlaybooks = useChartStore((state) => state.selectedPlaybooks);
   const setSelectedPlaybooks = useChartStore((state) => state.setSelectedPlaybooks);
@@ -84,11 +82,9 @@ export function AppHotkeys({ activePage, reviewLocked }: AppHotkeysProps) {
         return;
       }
 
-      if (activePage !== "chart") return;
+      if (activePage !== "chart" || action.kind === "toggle-timeframe") return;
       event.preventDefault();
-      if (action.kind === "toggle-timeframe") {
-        setTimeframe(timeframe === "H1" ? "M15" : "H1");
-      } else if (action.kind === "toggle-trades") {
+      if (action.kind === "toggle-trades") {
         setTradeVisibilityMode(tradeVisibilityMode === "off" ? "visible" : "off");
       } else if (action.kind === "cycle-playbook") {
         const order: PlaybookKey[] = Array.from(enabledPlaybookKeys);
@@ -104,7 +100,7 @@ export function AppHotkeys({ activePage, reviewLocked }: AppHotkeysProps) {
 
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [activePage, helpOpen, queryClient, reviewLocked, selectedPlaybooks, setPage, setSelectedPlaybooks, setTimeframe, setTradeVisibilityMode, timeframe, tradeVisibilityMode]);
+  }, [activePage, helpOpen, queryClient, reviewLocked, selectedPlaybooks, setPage, setSelectedPlaybooks, setTradeVisibilityMode, tradeVisibilityMode]);
 
   if (!helpOpen) return null;
 

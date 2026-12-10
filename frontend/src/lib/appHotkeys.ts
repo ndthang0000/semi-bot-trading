@@ -1,4 +1,6 @@
+import { useEffect } from "react";
 import type { AppPage } from "../store/navigationStore";
+import type { Timeframe } from "../types";
 
 export type AppHotkeyAction =
   | { kind: "navigate"; page: AppPage }
@@ -35,4 +37,17 @@ export function isEditableHotkeyTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tagName = target.tagName.toLowerCase();
   return tagName === "input" || tagName === "textarea" || tagName === "select" || target.isContentEditable;
+}
+
+export function useChartTimeframeHotkey(timeframe: Timeframe, setTimeframe: (value: Timeframe) => void) {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || isEditableHotkeyTarget(event.target)) return;
+      if (resolveAppHotkey(event)?.kind !== "toggle-timeframe") return;
+      event.preventDefault();
+      setTimeframe(timeframe === "H1" ? "M15" : "H1");
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [timeframe, setTimeframe]);
 }

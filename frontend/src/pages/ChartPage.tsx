@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useChartTimeframeHotkey } from "../lib/appHotkeys";
 import { HISTORY_PAGE_SIZE, MAX_CANDLE_WINDOW, useCandleWindow } from "../lib/candleWindow";
 import { fetchChartPayload, fetchReplayLineRuns, fetchReplayTimeline, fetchSpreadSummary } from "../api/chart";
 import { fetchAccountLabels } from "../api/accounts";
@@ -46,6 +47,7 @@ function StandardChartPage({ newsData, onManualReplay }: ChartPageProps & { onMa
   const symbol = useChartStore((state) => state.symbol);
   const candleWindow = useCandleWindow();
   const { timeframe, limit, startIndex, at } = candleWindow.value;
+  useChartTimeframeHotkey(timeframe, (value) => candleWindow.update({ timeframe: value }));
   const windowKey = JSON.stringify([mode, symbol, timeframe, limit, startIndex, at]);
   const [history, setHistory] = useState({ key: "", extra: 0, replayStart: null as string | null });
   const extra = history.key === windowKey ? history.extra : 0;

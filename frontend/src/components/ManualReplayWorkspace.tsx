@@ -5,6 +5,7 @@ import {
   type ManualReplayAction, type ManualReplaySession, type ReplayVolume,
 } from "../api/manualReplay";
 import { useChartStore } from "../store/chartStore";
+import { useChartTimeframeHotkey } from "../lib/appHotkeys";
 import { HISTORY_PAGE_SIZE, parseChartTime } from "../lib/candleWindow";
 import { createRandomUuid } from "../lib/randomUuid";
 import type { ChartDrawing, Timeframe } from "../types";
@@ -34,6 +35,7 @@ export function ManualReplayWorkspace({ onExit, startAt }: { onExit: () => void;
     return value ? new Date(value).toISOString().slice(0, 16) : "";
   });
   const [timeframe, setTimeframe] = useState<Timeframe>("H1");
+  useChartTimeframeHotkey(timeframe, setTimeframe);
   const [limit, setLimit] = useState(300);
   const [history, setHistory] = useState({ key: "", limit: 0 });
   const [volume, setVolume] = useState<ReplayVolume | null>(null);

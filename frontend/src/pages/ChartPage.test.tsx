@@ -112,6 +112,45 @@ test("keeps the same chart through failed paging and retry, then closes Quick Or
     useChartStore.getState().setSelectedPlaybooks(originalPlaybooks);
     useQuickOrderStore.getState().setOpen(false);
     window.history.replaceState(null, "", originalLocation);
+    vi.clearAllMocks();
+  }
+});
+
+test("T changes the chart query and URL while preserving the selected historical time", async () => {
+  const originalLocation = window.location.pathname + window.location.search;
+  const originalTimeframe = useChartStore.getState().timeframe;
+  window.history.replaceState(null, "", "/?tf=H1&limit=300&at=2026-10-01T09%3A00%3A00Z");
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  vi.mocked(fetchChartPayload).mockResolvedValue(payload(300));
+  const pressT = (target: EventTarget) => target.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "t", code: "KeyT", bubbles: true, cancelable: true }),
+  );
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}><ChartPage /></QueryClientProvider>));
+    const input = document.createElement("input");
+    container.append(input);
+    await act(async () => { pressT(input); });
+    expect(new URLSearchParams(window.location.search).get("tf")).toBe("H1");
+    input.remove();
+
+    await act(async () => { pressT(window); });
+    const search = new URLSearchParams(window.location.search);
+    expect(search.get("tf")).toBe("M15");
+    expect(search.get("at")).toBe("2026-10-01T09:00:00.000Z");
+    expect(fetchChartPayload).toHaveBeenCalledWith(expect.objectContaining({
+      timeframe: "M15", end: "2026-10-01T09:00:00+00:00",
+    }));
+    await act(async () => { pressT(window); });
+    expect(new URLSearchParams(window.location.search).get("tf")).toBe("H1");
+  } finally {
+    await act(async () => root.unmount());
+    client.clear();
+    container.remove();
+    useChartStore.getState().setTimeframe(originalTimeframe);
+    window.history.replaceState(null, "", originalLocation);
     vi.resetAllMocks();
   }
 });
