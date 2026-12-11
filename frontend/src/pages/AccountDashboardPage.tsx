@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Ellipsis } from "lucide-react";
 import { useEffect, useState } from "react";
 import { authFetch } from "../api/auth";
+import { useNavigationStore } from "../store/navigationStore";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -70,10 +72,8 @@ async function fetchAllTrades(accountLabel: string): Promise<TradeOrder[]> {
   const params = new URLSearchParams({
     limit: String(ACCOUNT_TRADES_LIMIT),
     backtest: "false",
+    account_label: accountLabel,
   });
-  if (accountLabel !== ALL_ACCOUNTS) {
-    params.set("account_label", accountLabel);
-  }
   const res = await authFetch(`/api/trades?${params.toString()}`);
   if (!res.ok) throw new Error("Failed to fetch trades");
   const data: TradesResponse = await res.json();
@@ -733,6 +733,7 @@ interface AccountSnapshot {
   profit: number;
   currency: string;
   snapshot_at: string;
+  dashboard_archived?: boolean;
   daily: {
     trading_day: string | null;
     timezone: string | null;
@@ -741,6 +742,7 @@ interface AccountSnapshot {
     profit_pct: number | null;
     initial_balance: number | null;
     baseline_source: string | null;
+    bot_daily_loss_limit_pct?: number | null;
   };
   execution: {
     requested_enabled: boolean;
@@ -790,6 +792,18 @@ async function updateExecution(label: string, enabled: boolean): Promise<void> {
   }
 }
 
+async function updateDashboardArchive(label: string, archived: boolean): Promise<void> {
+  const res = await authFetch(`/api/accounts/${encodeURIComponent(label)}/dashboard`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ archived }),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail ?? "Could not update account archive");
+  }
+}
+
 async function closeAllPositions(label: string, includeManualPositions: boolean): Promise<void> {
   const res = await authFetch(`/api/accounts/${encodeURIComponent(label)}/close-all`, {
     method: "POST",
@@ -805,9 +819,10 @@ async function closeAllPositions(label: string, includeManualPositions: boolean)
   }
 }
 
-function AccountCard({ acc }: { acc: AccountSnapshot }) {
-  const drawdownPct = acc.balance > 0 ? ((acc.balance - acc.equity) / acc.balance) * 100 : 0;
-  const { stale, label: staleLabel } = staleness(acc.snapshot_at);
+function AccountCard({ acc, archiveBusy, onArchive }: { acc: AccountSnapshot; archiveBusy: boolean; onArchive: () => void }) {
+  const drawdownPct = acc.balance > 0 ? Math.max(0, (acc.balance - acc.equity) / acc.balance * 100) : 0;
+  const { stale, label: staleLabel } = staleness(acc.execution.heartbeat_at ?? acc.snapshot_at);
+  const offline = stale || acc.execution.worker_status !== "online";
   const cur = acc.currency;
   const queryClient = useQueryClient();
   const [confirmClose, setConfirmClose] = useState(false);
@@ -816,6 +831,8 @@ function AccountCard({ acc }: { acc: AccountSnapshot }) {
   const dailyProfit = acc.daily?.profit ?? 0;
   const dailyProfitPct = acc.daily?.profit_pct ?? 0;
   const dailyLossUsedPct = Math.max(0, -dailyProfitPct);
+  const dailyLossLimitPct = acc.daily?.bot_daily_loss_limit_pct ?? 0;
+  const dailyLossUsage = dailyLossLimitPct > 0 ? dailyLossUsedPct / dailyLossLimitPct : 0;
   const toggleMutation = useMutation({
     mutationFn: (enabled: boolean) => updateExecution(acc.label, enabled),
     onSuccess: () => {
@@ -836,7 +853,7 @@ function AccountCard({ acc }: { acc: AccountSnapshot }) {
   });
 
   return (
-    <div className={`min-w-0 rounded-lg border bg-ink-900 p-3 sm:p-4 ${stale ? "border-yellow-600/40" : "border-ink-700"}`}>
+    <div className={`min-w-0 rounded-lg border bg-ink-900 p-3 sm:p-4 ${offline ? "border-yellow-600/40" : "border-ink-700"}`}>
       {/* Header */}
       <div className="mb-3 flex items-start justify-between gap-2">
         <div className="min-w-0">
@@ -846,9 +863,24 @@ function AccountCard({ acc }: { acc: AccountSnapshot }) {
           </div>
         </div>
         <div className="flex shrink-0 flex-col items-end gap-2">
-          <div className={`flex items-center gap-1 text-xs ${stale ? "text-yellow-500" : "text-green-500"}`}>
-            <span className={`h-1.5 w-1.5 rounded-full ${stale ? "bg-yellow-500" : "bg-green-500"}`} />
-            {staleLabel}
+          <div className="flex items-center gap-2">
+            <span className={`text-xs ${offline ? "text-yellow-400" : "text-green-400"}`}>
+              {acc.execution.worker_status === "retired" ? "Retired" : offline ? "Offline" : staleLabel}
+            </span>
+            <details className="relative" onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.currentTarget.open = false;
+                event.currentTarget.querySelector("summary")?.focus();
+              }
+            }}>
+              <summary aria-label={`Actions for ${acc.label}`} className="grid h-11 w-11 cursor-pointer list-none place-items-center rounded border border-ink-700 text-slate-300 hover:bg-ink-700 [&::-webkit-details-marker]:hidden">
+                <Ellipsis size={16} aria-hidden="true" />
+              </summary>
+              <button type="button" disabled={archiveBusy} onClick={onArchive}
+                className="absolute right-0 z-10 mt-1 min-h-11 whitespace-nowrap rounded border border-ink-700 bg-ink-950 px-3 text-xs text-slate-100 shadow-lg hover:bg-ink-700 disabled:opacity-50">
+                Archive account
+              </button>
+            </details>
           </div>
           <button
             type="button"
@@ -927,18 +959,18 @@ function AccountCard({ acc }: { acc: AccountSnapshot }) {
             />
           </div>
         </div>
-        <div>
+        {dailyLossLimitPct > 0 && acc.daily?.profit_pct != null ? <div>
           <div className="mb-0.5 flex justify-between text-xs">
-            <span className="text-slate-500">FTMO daily loss used</span>
-            <span className={dailyLossUsedPct >= 4 ? "text-red-400" : "text-slate-400"}>{dailyLossUsedPct.toFixed(2)}% / 5.00%</span>
+            <span className="text-slate-500">Bot daily loss used</span>
+            <span className={dailyLossUsage >= 0.8 ? "text-red-400" : "text-slate-400"}>{dailyLossUsedPct.toFixed(2)}% / {dailyLossLimitPct.toFixed(2)}%</span>
           </div>
           <div className="h-1 w-full rounded-full bg-ink-700">
             <div
-              className={`h-1 rounded-full transition-all ${dailyLossUsedPct >= 4 ? "bg-red-500" : dailyLossUsedPct >= 3 ? "bg-yellow-500" : "bg-cyan-500"}`}
-              style={{ width: `${Math.min((dailyLossUsedPct / 5) * 100, 100)}%` }}
+              className={`h-1 rounded-full transition-all ${dailyLossUsage >= 0.8 ? "bg-red-500" : dailyLossUsage >= 0.6 ? "bg-yellow-500" : "bg-cyan-500"}`}
+              style={{ width: `${Math.min(dailyLossUsage * 100, 100)}%` }}
             />
           </div>
-        </div>
+        </div> : null}
       </div>
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-ink-700/70 pt-3">
@@ -998,7 +1030,19 @@ function AccountCard({ acc }: { acc: AccountSnapshot }) {
   );
 }
 
-function AccountBalanceBar({ accounts, isLoading }: { accounts: AccountSnapshot[]; isLoading: boolean }) {
+function AccountBalanceBar({ accounts, active, isLoading }: { accounts: AccountSnapshot[]; active: AccountSnapshot[]; isLoading: boolean }) {
+  const queryClient = useQueryClient();
+  const openAccountJournal = useNavigationStore((state) => state.openAccountJournal);
+  const archiveMutation = useMutation({
+    mutationFn: ({ label, archived }: { label: string; archived: boolean }) => updateDashboardArchive(label, archived),
+    onSuccess: async (_result, { label, archived }) => {
+      await queryClient.cancelQueries({ queryKey: ["accounts"] });
+      queryClient.setQueryData<AccountSnapshot[]>(["accounts"], (current) =>
+        current?.map((account) => account.label === label ? { ...account, dashboard_archived: archived } : account),
+      );
+      await queryClient.invalidateQueries({ queryKey: ["accounts"] });
+    },
+  });
   if (isLoading) return null;
   if (accounts.length === 0) {
     return (
@@ -1008,10 +1052,44 @@ function AccountBalanceBar({ accounts, isLoading }: { accounts: AccountSnapshot[
     );
   }
 
+  const archived = accounts.filter((account) => account.dashboard_archived);
   return (
-    <div className={`mb-6 grid gap-3 ${accounts.length === 1 ? "" : "md:grid-cols-2"}`}>
-      {accounts.map((acc) => <AccountCard key={acc.label} acc={acc} />)}
-    </div>
+    <section className="mb-6 space-y-3" aria-label="Trading accounts">
+      <h2 className="text-xs font-semibold text-slate-400">Active accounts</h2>
+      {active.length ? (
+        <div className={`grid gap-3 ${active.length > 1 ? "md:grid-cols-2" : ""}`}>
+          {active.map((acc) => <AccountCard key={acc.label} acc={acc} archiveBusy={archiveMutation.isPending}
+            onArchive={() => archiveMutation.mutate({ label: acc.label, archived: true })} />)}
+        </div>
+      ) : <p className="text-sm text-slate-400">Unarchive an account to show its dashboard card.</p>}
+      {archiveMutation.isError ? <p role="alert" className="text-xs text-red-300">{archiveMutation.error.message}</p> : null}
+      {archived.length ? (
+        <details className="rounded-lg border border-ink-700 bg-ink-900">
+          <summary className="min-h-11 cursor-pointer px-3 py-3 text-sm font-medium text-slate-200">
+            Archived accounts ({archived.length})
+          </summary>
+          <ul className="divide-y divide-ink-700 border-t border-ink-700">
+            {archived.map((account) => (
+              <li key={account.label} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-slate-100">{account.label}</div>
+                  <div className="text-xs text-slate-400">
+                    Last balance {account.balance.toLocaleString("en", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {account.currency}
+                    {" · "}Updated {formatVietnamTime(account.snapshot_at)}
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="min-h-11 rounded border border-ink-700 px-3 text-xs text-cyan-200 hover:bg-ink-700"
+                    onClick={() => openAccountJournal(account.label)}>View Journal</button>
+                  <button type="button" disabled={archiveMutation.isPending} className="min-h-11 rounded border border-ink-700 px-3 text-xs text-slate-200 hover:bg-ink-700 disabled:opacity-50"
+                    onClick={() => archiveMutation.mutate({ label: account.label, archived: false })}>Unarchive</button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </section>
   );
 }
 
@@ -1025,23 +1103,24 @@ function AccountPerformanceFilter({
   onSelect: (value: string) => void;
 }) {
   const options = [...accounts.map((account) => account.label), ALL_ACCOUNTS];
-  if (options.length === 1 && selected === ALL_ACCOUNTS) return null;
+  if (accounts.length === 0) return null;
   return (
     <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
       <div>
         <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Performance</div>
         <div className="text-sm font-semibold text-slate-100">
-          {selected === ALL_ACCOUNTS ? "All accounts" : selected}
+          {selected === ALL_ACCOUNTS ? "All active accounts" : selected}
         </div>
       </div>
       <div className="flex max-w-full flex-wrap gap-1 rounded-lg border border-ink-700 bg-ink-900 p-1 sm:justify-end">
         {options.map((value) => {
-          const label = value === ALL_ACCOUNTS ? "All accounts" : value;
+          const label = value === ALL_ACCOUNTS ? "All active accounts" : value;
           const active = selected === value;
           return (
             <button
               key={value}
               type="button"
+              aria-pressed={active}
               onClick={() => onSelect(value)}
               className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
                 active
@@ -1070,21 +1149,22 @@ export function AccountDashboardPage() {
     staleTime: 25_000,
   });
   const [selectedAccount, setSelectedAccount] = useState(DEFAULT_ACCOUNT_LABEL);
-
+  const activeAccounts = accounts.filter((account) => !account.dashboard_archived).sort(
+    (left, right) => Number(right.label === DEFAULT_ACCOUNT_LABEL) - Number(left.label === DEFAULT_ACCOUNT_LABEL),
+  );
+  const activeLabels = activeAccounts.map((account) => account.label);
+  const performanceSelection = selectedAccount === ALL_ACCOUNTS || activeLabels.includes(selectedAccount)
+    ? selectedAccount
+    : activeLabels[0] ?? ALL_ACCOUNTS;
+  const performanceLabels = performanceSelection === ALL_ACCOUNTS ? activeLabels : [performanceSelection];
   useEffect(() => {
-    if (accountsLoading) return;
-    const labels = accounts.map((account) => account.label);
-    if (selectedAccount === ALL_ACCOUNTS || labels.includes(selectedAccount)) return;
-    if (labels.includes(DEFAULT_ACCOUNT_LABEL)) {
-      setSelectedAccount(DEFAULT_ACCOUNT_LABEL);
-    } else {
-      setSelectedAccount(labels[0] ?? ALL_ACCOUNTS);
-    }
-  }, [accounts, accountsLoading, selectedAccount]);
+    if (activeAccounts.length > 0 && selectedAccount !== performanceSelection) setSelectedAccount(performanceSelection);
+  }, [activeAccounts.length, performanceSelection, selectedAccount]);
 
   const { data: trades = [], isLoading, isError } = useQuery({
-    queryKey: ["dashboard-trades", selectedAccount],
-    queryFn: () => fetchAllTrades(selectedAccount),
+    queryKey: ["dashboard-trades", performanceLabels],
+    queryFn: async () => (await Promise.all(performanceLabels.map(fetchAllTrades))).flat(),
+    enabled: performanceLabels.length > 0,
     staleTime: 30_000,
   });
 
@@ -1092,25 +1172,16 @@ export function AccountDashboardPage() {
   const wins = closed.filter((t) => (t.pnl_r ?? 0) > 0);
   const total = totalR(closed);
 
-  if (isLoading) {
-    return (
-      <div className="flex h-full items-center justify-center text-sm text-slate-500">Loading trades...</div>
-    );
-  }
-
-  if (isError) {
-    return (
-      <div className="flex h-full items-center justify-center text-sm text-red-400">Failed to load trades.</div>
-    );
-  }
-
   return (
     <div className="h-full min-w-0 overflow-y-auto bg-ink-950 p-3 pb-20 text-slate-100 sm:p-6 sm:pb-6">
       <h1 className="mb-4 text-lg font-semibold text-slate-100 sm:mb-6">Account Dashboard</h1>
 
       {/* MT5 live account balance */}
-      <AccountBalanceBar accounts={accounts} isLoading={accountsLoading} />
-      <AccountPerformanceFilter accounts={accounts} selected={selectedAccount} onSelect={setSelectedAccount} />
+      <AccountBalanceBar accounts={accounts} active={activeAccounts} isLoading={accountsLoading} />
+      <AccountPerformanceFilter accounts={activeAccounts} selected={performanceSelection} onSelect={setSelectedAccount} />
+      {isLoading ? <p className="text-sm text-slate-400">Loading trades...</p>
+        : isError ? <p role="alert" className="text-sm text-red-400">Failed to load trades.</p>
+        : activeAccounts.length > 0 ? <>
 
       {/* Stats row */}
       <div className="mb-6 grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3 lg:grid-cols-6">
@@ -1159,6 +1230,7 @@ export function AccountDashboardPage() {
         <BreakdownTable title="H1 Bias" groups={groupBy(closed, (t) => metaField(t, "h1_bias"))} />
         <BreakdownTable title="H1 Regime" groups={groupBy(closed, (t) => metaField(t, "h1_regime"))} />
       </div>
+      </> : null}
     </div>
   );
 }

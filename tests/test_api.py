@@ -240,6 +240,47 @@ class ApiTest(unittest.TestCase):
         self.assertGreater(payload["atr"], 0)
         self.assertEqual(0, idea_count)
 
+    def test_dashboard_archive_can_be_restored_and_does_not_change_execution(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            db_path = root / "test.sqlite3"
+            config_path = root / "trading.toml"
+            write_test_config(config_path, db_path)
+            now = datetime.now(UTC).isoformat()
+            with connect(db_path) as conn:
+                init_db(conn)
+                conn.executemany(
+                    "INSERT INTO account_snapshots(account_label,balance,equity,currency,snapshot_at) VALUES (?,10000,10000,'USD',?)",
+                    [(label, now) for label in ("FTMO 10K", "Exness Demo USD", "Exness Personal", "FTMO 100K 2-Step")],
+                )
+                conn.execute(
+                    """INSERT INTO account_execution_controls
+                    (account_label,requested_enabled,effective_enabled,hard_enabled,worker_status,updated_at)
+                    VALUES ('FTMO 10K',1,1,1,'offline',?)""", (now,),
+                )
+            client = authenticated_test_client(root, config_path)
+            try:
+                def accounts():
+                    response = client.get("/api/accounts")
+                    self.assertEqual(200, response.status_code, response.text)
+                    return {item["label"]: item for item in response.json()["accounts"]}
+                initial = accounts()
+                self.assertEqual({"Exness Personal", "FTMO 100K 2-Step"},
+                                 {label for label, item in initial.items() if item["dashboard_archived"]})
+                ftmo = "/api/accounts/FTMO%2010K/dashboard"
+                self.assertEqual(200, client.patch(ftmo, json={"archived": True}).status_code)
+                archived = accounts()["FTMO 10K"]
+                self.assertTrue(archived["dashboard_archived"])
+                self.assertEqual(initial["FTMO 10K"]["execution"], archived["execution"])
+                self.assertEqual(200, client.patch(ftmo, json={"archived": False}).status_code)
+                self.assertFalse(accounts()["FTMO 10K"]["dashboard_archived"])
+                self.assertEqual(200, client.patch("/api/accounts/Exness%20Personal/dashboard", json={"archived": False}).status_code)
+                self.assertFalse(accounts()["Exness Personal"]["dashboard_archived"])
+                self.assertEqual(404, client.patch("/api/accounts/missing/dashboard", json={"archived": True}).status_code)
+            finally:
+                client.close()
+                client._semi_bot_env_patch.stop()  # type: ignore[attr-defined]
+
     def test_account_daily_profit_controls_and_close_all_command(self) -> None:
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -263,9 +304,13 @@ class ApiTest(unittest.TestCase):
                 )
                 conn.execute(
                     """
-                    INSERT INTO account_daily_metrics VALUES
+                    INSERT INTO account_daily_metrics (
+                        account_label, trading_day, timezone, day_start_utc, balance_at_midnight,
+                        current_balance, current_equity, daily_profit, daily_profit_pct, initial_balance,
+                        baseline_source, snapshot_at, bot_daily_loss_limit_pct
+                    ) VALUES
                         ('FTMO 100K', '2026-08-02', 'Europe/Prague', '2026-08-01T22:00:00+00:00',
-                         99000, 99000, 99500, 500, 0.5, 100000, 'mt5_deal_history', ?)
+                         99000, 99000, 99500, 500, 0.5, 100000, 'mt5_deal_history', ?, 3.0)
                     """,
                     (now,),
                 )

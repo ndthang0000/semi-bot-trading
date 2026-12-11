@@ -13,6 +13,7 @@ import {
 } from "../api/chart";
 import { authFetch } from "../api/auth";
 import { fetchAccountLabels } from "../api/accounts";
+import { useNavigationStore } from "../store/navigationStore";
 import { accountBadgeClass } from "../lib/accountPresentation";
 import { filterTradeReviewGroupsByAccounts, groupAccountExecutions, groupTradesForReview } from "../lib/tradeReviewGroups";
 import { isTradeReviewComplete, type WeeklyReviewGateState } from "../lib/weeklyReview";
@@ -1004,6 +1005,8 @@ export function JournalPage({ weeklyReviewGate }: { weeklyReviewGate?: WeeklyRev
   const [tab, setTab] = useState<JournalTab>(weeklyReviewGate?.active ? "queue" : "trades");
   const [filters, setFilters] = useState<Filters>(readJournalFilters);
   const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
+  const journalAccount = useNavigationStore((state) => state.journalAccount);
+  const clearJournalAccount = useNavigationStore((state) => state.clearJournalAccount);
   const qc = useQueryClient();
   const reviewGateActive = weeklyReviewGate?.active === true;
 
@@ -1017,6 +1020,14 @@ export function JournalPage({ weeklyReviewGate }: { weeklyReviewGate?: WeeklyRev
     queryFn: fetchAccountLabels,
     staleTime: 15_000,
   });
+
+  useEffect(() => {
+    if (!journalAccount) return;
+    setFilters({ ...DEFAULT_FILTERS, accounts: [journalAccount] });
+    setSelectedRowId(null);
+    setTab("trades");
+    clearJournalAccount();
+  }, [journalAccount, clearJournalAccount]);
 
   useEffect(() => {
     localStorage.setItem(JOURNAL_FILTERS_STORAGE_KEY, JSON.stringify(filters));

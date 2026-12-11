@@ -12,11 +12,11 @@ describe("Quick Order configuration", () => {
     expect(DEFAULT_LIMIT_EXPIRY_MINUTES).toBe(480);
   });
 
-  it("excludes FTMO accounts without hiding other workers", () => {
+  it("offers FTMO 10K and Exness Demo USD without the old Exness Personal account", () => {
     expect(quickOrderAccountLabels([
       "Exness Personal",
-      "FTMO 100K 2-Step",
-      "Backup FTMO Challenge",
-    ])).toEqual(["Exness Personal"]);
+      "FTMO 10K",
+      "Exness Demo USD",
+    ])).toEqual(["FTMO 10K", "Exness Demo USD"]);
   });
 });

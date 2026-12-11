@@ -960,6 +960,16 @@ class TestProcessQuickOrders(unittest.TestCase):
         self.assertEqual(0.12, order["quantity"])
         client.place_market_order.assert_called_once()
 
+    def test_ftmo_quick_order_uses_environment_risk(self):
+        env = replace(self._env, account_profile="ftmo_challenge", risk_per_trade_pct=1.0, max_daily_loss_pct=3.0)
+        client = _fake_client(current_price=4300.0)
+        with patch("semi_bot_trading.live_worker.ftmo_news_guard_state", return_value=None), patch(
+            "semi_bot_trading.live_worker.build_risk_manager", return_value=_fake_risk_manager(lot_size=0.05),
+        ) as risk:
+            process_quick_orders(self._conn, self._config, env, client, "XAUUSD", datetime.now(UTC))
+        risk.assert_called_once_with(client, "ftmo_challenge", 1.0, env.account_balance_scale, 3.0)
+        client.place_market_order.assert_called_once()
+
     def test_pending_limit_replace_cancels_old_ticket_and_requeues_new_levels(self):
         client = self._place_pending_limit()
         replacement = {
@@ -3197,7 +3207,8 @@ class TestSecondsUntilNextPoll(unittest.TestCase):
 
 class TestFtmoDailyWindow(unittest.TestCase):
     def test_first_day_initial_funding_is_not_profit(self):
-        env = _make_env(account_profile="ftmo_challenge", account_label="FTMO 10K", account_initial_balance=10_000)
+        env = _make_env(account_profile="ftmo_challenge", account_label="FTMO 10K", account_initial_balance=10_000,
+                        max_daily_loss_pct=3.0)
         client = MagicMock()
         client.balance_change_since.return_value = 9_950
         now = datetime(2026, 12, 7, 5, tzinfo=UTC)
@@ -3207,6 +3218,7 @@ class TestFtmoDailyWindow(unittest.TestCase):
             metric = conn.execute("SELECT * FROM account_daily_metrics").fetchone()
             self.assertEqual(10_000, metric["balance_at_midnight"])
             self.assertEqual(-100, metric["daily_profit"])
+            self.assertEqual(3.0, metric["bot_daily_loss_limit_pct"])
             self.assertEqual("ftmo_initial_capital", metric["baseline_source"])
 
     def test_summer_midnight_uses_cest(self):

@@ -503,6 +503,11 @@ CREATE TABLE IF NOT EXISTS account_snapshots (
     snapshot_at   TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS account_dashboard_preferences (
+    account_label TEXT PRIMARY KEY REFERENCES account_snapshots(account_label) ON DELETE CASCADE,
+    archived INTEGER NOT NULL CHECK (archived IN (0, 1))
+);
+
 -- Per-account operator switch. hard_enabled mirrors EXECUTION_ENABLED from the
 -- worker; requested_enabled is the reversible UI switch. Both must be true.
 CREATE TABLE IF NOT EXISTS account_execution_controls (
@@ -563,6 +568,7 @@ CREATE TABLE IF NOT EXISTS account_daily_metrics (
     current_equity       REAL NOT NULL,
     daily_profit         REAL NOT NULL,
     daily_profit_pct     REAL,
+    bot_daily_loss_limit_pct REAL,
     initial_balance      REAL,
     baseline_source      TEXT NOT NULL,
     snapshot_at          TEXT NOT NULL,
@@ -708,6 +714,7 @@ def init_db(conn: sqlite3.Connection) -> None:
     ensure_column(conn, "account_execution_controls", "partial_take_profit_r", "REAL")
     ensure_column(conn, "account_execution_controls", "partial_take_profit_fraction", "REAL")
     ensure_column(conn, "account_execution_controls", "broker_exposure_json", "TEXT")
+    ensure_column(conn, "account_daily_metrics", "bot_daily_loss_limit_pct", "REAL")
     # One-time policy migration for account rows created before fraction was
     # persisted: enable 40% at 1R consistently across every worker account.
     conn.execute(

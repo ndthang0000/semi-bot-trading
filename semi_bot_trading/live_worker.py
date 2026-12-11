@@ -25,7 +25,7 @@ from .mt5_client import MT5BrokerClient, MT5Credentials, MT5OrderRequest
 from .news_calendar import active_ftmo_news_window, active_news_blackout, news_calendar_is_fresh, should_notify_news
 from .price_action import detect_and_store_price_action_patterns
 from .quick_order import MIN_STOP_ATR, build_quick_order_geometry, latest_closed_h1_atr
-from .risk_manager import build_risk_manager
+from .risk_manager import PROFILES, build_risk_manager
 from .runtime_env import RuntimeEnv
 from .smc_zones import apply_persisted_fvg_mitigation, detect_and_store_smc_zones
 from .spread import record_spread_snapshot
@@ -327,13 +327,18 @@ def update_account_daily_metric(
     daily_profit = equity - balance_at_midnight
     pct_denominator = initial_balance if initial_balance and initial_balance > 0 else balance_at_midnight
     daily_profit_pct = (daily_profit / pct_denominator * 100.0) if pct_denominator > 0 else None
+    bot_daily_loss_limit_pct = None
+    if env.account_profile == "ftmo_challenge":
+        bot_daily_loss_limit_pct = (
+            env.max_daily_loss_pct if env.max_daily_loss_pct is not None else PROFILES[env.account_profile].max_daily_loss_pct
+        )
     conn.execute(
         """
         INSERT INTO account_daily_metrics (
             account_label, trading_day, timezone, day_start_utc, balance_at_midnight,
             current_balance, current_equity, daily_profit, daily_profit_pct,
-            initial_balance, baseline_source, snapshot_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            initial_balance, baseline_source, snapshot_at, bot_daily_loss_limit_pct
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(account_label, trading_day) DO UPDATE SET
             timezone = excluded.timezone,
             day_start_utc = excluded.day_start_utc,
@@ -344,12 +349,13 @@ def update_account_daily_metric(
             daily_profit_pct = excluded.daily_profit_pct,
             initial_balance = excluded.initial_balance,
             baseline_source = excluded.baseline_source,
-            snapshot_at = excluded.snapshot_at
+            snapshot_at = excluded.snapshot_at,
+            bot_daily_loss_limit_pct = excluded.bot_daily_loss_limit_pct
         """,
         (
             env.account_label, trading_day, env.daily_reset_timezone, day_start_utc.isoformat(),
             balance_at_midnight, balance, equity, daily_profit, daily_profit_pct,
-            initial_balance, baseline_source, now.isoformat(),
+            initial_balance, baseline_source, now.isoformat(), bot_daily_loss_limit_pct,
         ),
     )
 
@@ -2344,13 +2350,7 @@ def process_quick_orders(
                 "quick_order_group_id": str(row["client_group_id"]),
             },
         }
-        maybe_execute_candidates(
-            conn, config, env, client, [candidate], broker_symbol,
-            risk_pct_override=manual_ai_risk_pct(
-                env.account_profile,
-                env.risk_per_trade_pct,
-            ),
-        )
+        maybe_execute_candidates(conn, config, env, client, [candidate], broker_symbol)
         execution = conn.execute(
             "SELECT id,status,failure_reason FROM execution_requests WHERE trade_idea_id=? AND account_label=? ORDER BY rowid DESC LIMIT 1",
             (idea_id, env.account_label),

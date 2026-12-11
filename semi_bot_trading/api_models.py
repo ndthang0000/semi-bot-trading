@@ -18,6 +18,10 @@ class LogoutRequest(BaseModel):
     refresh_token: str
 
 
+class AccountDashboardArchiveRequest(BaseModel):
+    archived: bool
+
+
 class AccountExecutionControlRequest(BaseModel):
     enabled: bool
     reason: str = Field(default="", max_length=500)

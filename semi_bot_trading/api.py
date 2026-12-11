@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import uuid
+from contextlib import asynccontextmanager, closing
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from .api_models import (
     AccountCloseAllRequest,
+    AccountDashboardArchiveRequest,
     AccountExecutionControlRequest,
     AccountManualTradingLockRequest,
     AccountPartialTakeProfitRequest,
@@ -601,7 +603,13 @@ def create_app(config_path: Path | str = DEFAULT_CONFIG_PATH, env_path: Path | s
             stacklevel=1,
         )
 
-    app = FastAPI(title="Semi Bot Trading API", version="0.1.0")
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        with closing(connect(config.database)) as conn:
+            init_db(conn)
+        yield
+
+    app = FastAPI(title="Semi Bot Trading API", version="0.1.0", lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=env.allowed_origins,
@@ -1010,7 +1018,8 @@ def create_app(config_path: Path | str = DEFAULT_CONFIG_PATH, env_path: Path | s
                 SELECT a.account_label, a.broker, a.login, a.server,
                        a.balance, a.equity, a.margin, a.free_margin, a.profit, a.currency, a.snapshot_at,
                        d.trading_day, d.timezone AS daily_timezone, d.balance_at_midnight,
-                       d.daily_profit, d.daily_profit_pct, d.initial_balance, d.baseline_source,
+                       d.daily_profit, d.daily_profit_pct, d.initial_balance, d.baseline_source, d.bot_daily_loss_limit_pct,
+                       COALESCE(p.archived, a.account_label IN ('Exness Personal', 'FTMO 100K 2-Step')) AS dashboard_archived,
                        c.requested_enabled, c.effective_enabled, c.hard_enabled, c.worker_status,
                        c.open_bot_positions, c.pending_bot_orders, c.heartbeat_at,
                        c.partial_take_profit_enabled, c.partial_take_profit_r,
@@ -1027,6 +1036,7 @@ def create_app(config_path: Path | str = DEFAULT_CONFIG_PATH, env_path: Path | s
                     WHERE d2.account_label = a.account_label
                  )
                 LEFT JOIN account_execution_controls c ON c.account_label = a.account_label
+                LEFT JOIN account_dashboard_preferences p ON p.account_label = a.account_label
                 ORDER BY a.account_label
                 """
             ).fetchall()
@@ -1044,6 +1054,7 @@ def create_app(config_path: Path | str = DEFAULT_CONFIG_PATH, env_path: Path | s
                     "profit":      row["profit"],
                     "currency":    row["currency"],
                     "snapshot_at": row["snapshot_at"],
+                    "dashboard_archived": bool(row["dashboard_archived"]),
                     "daily": {
                         "trading_day": row["trading_day"],
                         "timezone": row["daily_timezone"],
@@ -1052,6 +1063,7 @@ def create_app(config_path: Path | str = DEFAULT_CONFIG_PATH, env_path: Path | s
                         "profit_pct": row["daily_profit_pct"],
                         "initial_balance": row["initial_balance"],
                         "baseline_source": row["baseline_source"],
+                        "bot_daily_loss_limit_pct": row["bot_daily_loss_limit_pct"],
                     },
                     "execution": {
                         "requested_enabled": bool(row["requested_enabled"]),
@@ -1081,6 +1093,22 @@ def create_app(config_path: Path | str = DEFAULT_CONFIG_PATH, env_path: Path | s
                 for row in rows
             ]
         }
+
+    @app.patch("/api/accounts/{account_label}/dashboard")
+    def update_account_dashboard(
+        account_label: str,
+        request: AccountDashboardArchiveRequest,
+        _: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        with connect(config.database) as conn:
+            if conn.execute("SELECT 1 FROM account_snapshots WHERE account_label=?", (account_label,)).fetchone() is None:
+                raise HTTPException(404, "Account not found")
+            conn.execute(
+                """INSERT INTO account_dashboard_preferences(account_label,archived) VALUES (?,?)
+                ON CONFLICT(account_label) DO UPDATE SET archived=excluded.archived""",
+                (account_label, int(request.archived)),
+            )
+        return {"label": account_label, "dashboard_archived": request.archived}
 
     @app.patch("/api/accounts/{account_label}/execution")
     def update_account_execution(

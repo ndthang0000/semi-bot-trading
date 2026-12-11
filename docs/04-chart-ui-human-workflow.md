@@ -53,6 +53,14 @@ button ở cuối sidebar; chọn một trang cũng tự đóng sidebar. Account
 dùng spacing mobile, chart có chiều cao ổn định và calendar 7 cột chuyển sang
 cell compact để không bóp méo text/card trên màn hình hẹp.
 
+Dashboard ưu tiên FTMO 10K và Exness Demo USD. Exness Personal và FTMO 100K
+2-Step mặc định nằm trong **Archived accounts**. Dùng menu trên card để
+**Archive account**. Mở danh sách lưu trữ để **Unarchive** hoặc **View Journal**
+đã lọc theo tài khoản. Tùy chọn hiển thị được lưu trong database. Nhãn
+**Bot daily loss used** của FTMO dùng giới hạn do worker công bố.
+Performance dùng cùng danh sách tài khoản đang hiển thị. **All active
+accounts** chỉ tính các tài khoản trong danh sách đó.
+
 Riêng trang Chart dùng mobile shell tới breakpoint dưới `1024px`, bao gồm cả
 điện thoại xoay ngang. Chart là canvas chính; Inspector không còn giữ cột cố
 định bên phải và TopBar desktop không bị ép vào một hàng quá rộng. Mobile UI có:
@@ -790,8 +798,10 @@ Trade History và Journal. Nút **Quick order** chỉ hiện khi **Quick Order V
 được chọn trong Playbooks và chỉ bấm được tại **Realtime · Latest**. Bỏ chọn
 playbook sẽ ẩn nút và đóng panel đang mở.
 Trader chọn BUY/SELL, Market/Limit và một hoặc nhiều account ngay trên
-chart. Account FTMO đã ngừng hoạt động không còn xuất hiện trong Quick Order;
-lịch sử lệnh FTMO cũ vẫn được giữ nguyên để review. Ba đường Entry, SL và TP hiển thị trực tiếp trên chart: Entry chỉ kéo
+chart. Quick Order hiện FTMO 10K và Exness Demo USD. Tài khoản đã retire
+và Exness Personal được ẩn khỏi form, còn lịch sử lệnh vẫn xem được. Mỗi
+worker tính lot theo `RISK_PER_TRADE_PCT` của tài khoản, hiện là 1% cho FTMO
+10K. Ba đường Entry, SL và TP hiển thị trực tiếp trên chart: Entry chỉ kéo
 được với Limit, còn SL/TP kéo theo chiều dọc.
 
 SL mặc định cách Entry `1 ATR(14) H1` từ nến H1 đã đóng gần nhất. Trader có thể
