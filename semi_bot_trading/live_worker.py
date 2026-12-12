@@ -36,6 +36,7 @@ from .strategy.h1_impulse_retest_v1 import (
     h1_impulse_preview_config_from_strategy,
 )
 from .strategy.liquidity_sweep_reclaim_v1 import evaluate_live_liquidity_zones
+from .volume_profile import ensure_previous_day_profile
 from .zones import CandleSlice, apply_and_store_zone_lifecycle, detect_and_store_support_resistance_zones, latest_atr
 
 logger = logging.getLogger(__name__)
@@ -46,6 +47,7 @@ class LiveWorkerState:
     last_closed_m15: str | None = None
     last_closed_h1: str | None = None
     loop_count: int = 0
+    volume_profile_m1: tuple[str | None, str | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -1298,6 +1300,21 @@ def run_live_iteration(config: AppConfig, env: RuntimeEnv, client: MT5BrokerClie
             queue_setup_alerts(conn, config, env, payload["layers"].get("setup_candidates", []))
             maybe_execute_candidates(conn, config, env, client, payload["layers"].get("setup_candidates", []), broker_symbol)
     with closing(connect(config.database)) as conn:
+        if env.live_sync_candles:
+            try:
+                closed_m1 = latest_closed_candle_time(conn, config.symbol, "M1")
+                live_m1 = conn.execute(
+                    "SELECT open_time FROM live_candles WHERE symbol = ? AND timeframe = 'M1'",
+                    (config.symbol,),
+                ).fetchone()
+                opening = live_m1["open_time"] if live_m1 is not None else None
+                candle_state = (closed_m1, opening)
+                if closed_m1 is not None and candle_state != state.volume_profile_m1:
+                    ensure_previous_day_profile(conn, config.symbol, opening)
+                    state.volume_profile_m1 = candle_state
+            except Exception:
+                conn.rollback()
+                logger.warning("Could not create previous-day Volume Profile", exc_info=True)
         if env.mt5_require_usd_demo and broker_symbol:
             publish_agent_broker_exposure(conn, env, client, broker_symbol)
         send_pending_telegram_alerts(

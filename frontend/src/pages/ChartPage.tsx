@@ -151,6 +151,7 @@ function StandardChartPage({ newsData, onManualReplay }: ChartPageProps & { onMa
     queryKey: ["chart-drawings", symbol, timeframe],
     queryFn: () => fetchChartDrawings(symbol, timeframe),
     staleTime: 10_000,
+    refetchInterval: autoRefreshActive ? 60_000 : false,
     enabled: !isReplayRoute,
   });
 

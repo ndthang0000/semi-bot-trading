@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from sqlite3 import Connection
 from typing import Any
 
@@ -48,6 +49,74 @@ def previous_broker_day_range(rows, session_opens: list[datetime]) -> tuple[date
         if count >= MIN_PREVIOUS_BROKER_DAY_M1_BARS:
             return start, end, count
     return None
+
+
+def ensure_previous_day_profile(conn: Connection, symbol: str, live_m1_open: str | None) -> None:
+    rows = list(reversed(conn.execute(
+        """
+        SELECT open_time, close_time FROM candles
+        WHERE symbol = ? AND timeframe = 'M1'
+        ORDER BY open_time DESC LIMIT ?
+        """,
+        (symbol, VOLUME_PROFILE_SESSION_LOOKBACK_BARS),
+    ).fetchall()))
+    if not rows:
+        return
+    boundaries = broker_day_session_opens(rows)
+    if live_m1_open is not None:
+        opening = datetime.fromisoformat(live_m1_open)
+        if opening - datetime.fromisoformat(rows[-1]["close_time"]) >= VOLUME_PROFILE_SESSION_GAP:
+            boundaries.append(opening)
+    previous_range = previous_broker_day_range(rows, boundaries)
+    if previous_range is None:
+        return
+
+    start, end, _ = previous_range
+    if persist_daily_profile(conn, symbol, start, end):
+        conn.commit()
+
+
+def persist_daily_profile(
+    conn: Connection,
+    symbol: str,
+    start: datetime,
+    end: datetime,
+    *,
+    created_by: str = "worker",
+) -> bool:
+    start_iso, end_iso = start.isoformat(), end.isoformat()
+    drawing_id = f"volume-profile-previous-day:{symbol}:{end_iso}"
+    existing = conn.execute(
+        """
+        SELECT 1 FROM chart_drawings
+        WHERE id = ? OR (
+            symbol = ? AND drawing_type = 'volume_profile_fixed_range' AND deleted_at IS NULL
+            AND min(unixepoch(json_extract(anchors_json, '$[0].time')), unixepoch(json_extract(anchors_json, '$[1].time'))) = ?
+            AND max(unixepoch(json_extract(anchors_json, '$[0].time')), unixepoch(json_extract(anchors_json, '$[1].time'))) = ?
+        )
+        LIMIT 1
+        """,
+        (drawing_id, symbol, int(start.timestamp()), int(end.timestamp())),
+    ).fetchone()
+    if existing is not None:
+        return False
+
+    # Verify the range before making it visible in the shared drawing list.
+    profile = calculate_fixed_range_profile(conn, symbol=symbol, start=start, end=end)
+    price = profile["poc"]
+    anchors = [{"time": start_iso, "price": price}, {"time": end_iso, "price": price}]
+    now = datetime.now(UTC).isoformat()
+    result = conn.execute(
+        """
+        INSERT INTO chart_drawings (
+            id, symbol, drawing_type, origin_timeframe, anchors_json, properties_json,
+            created_by, created_at, updated_at
+        ) VALUES (?, ?, 'volume_profile_fixed_range', 'H1', ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO NOTHING
+        """,
+        (drawing_id, symbol, json.dumps(anchors), json.dumps(DEFAULT_SETTINGS), created_by, now, now),
+    )
+    return result.rowcount == 1
 
 
 @dataclass

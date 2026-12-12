@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import unittest
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,7 +10,13 @@ from types import SimpleNamespace
 from semi_bot_trading.candles import Candle, upsert_candles
 from semi_bot_trading.db import connect, init_db
 from semi_bot_trading.live_worker import sync_mt5_candles
-from semi_bot_trading.volume_profile import MAX_SOURCE_BARS, VolumeProfileError, calculate_fixed_range_profile, normalize_volume_profile_settings
+from semi_bot_trading.volume_profile import (
+    MAX_SOURCE_BARS,
+    VolumeProfileError,
+    calculate_fixed_range_profile,
+    ensure_previous_day_profile,
+    normalize_volume_profile_settings,
+)
 from tests.helpers import TemporaryDirectory
 
 
@@ -18,6 +26,45 @@ def candle(at: datetime, *, low: float, high: float, open_price: float, close: f
 
 
 class VolumeProfileTest(unittest.TestCase):
+    def test_daily_profile_created_at_reopen_and_only_once(self) -> None:
+        with closing(connect(":memory:")) as conn:
+            init_db(conn)
+            start = datetime(2026, 11, 20, 23, tzinfo=UTC)
+            rollover = start + timedelta(days=3)
+            new_open = rollover + timedelta(minutes=1)
+            upsert_candles(conn, [
+                candle(start + timedelta(minutes=index), low=100, high=101, open_price=100, close=101, volume=1)
+                for index in range(360)
+            ])
+            ensure_previous_day_profile(conn, "XAUUSD", None)
+            self.assertEqual(0, conn.execute("SELECT COUNT(*) FROM chart_drawings").fetchone()[0])
+            ensure_previous_day_profile(conn, "XAUUSD", new_open.isoformat())
+            row = conn.execute("SELECT * FROM chart_drawings").fetchone()
+            self.assertEqual("volume_profile_fixed_range", row["drawing_type"])
+            self.assertEqual(["H1", "M15", "M5"], json.loads(row["visible_timeframes_json"]))
+            self.assertEqual([start.isoformat(), rollover.isoformat()], [
+                anchor["time"] for anchor in json.loads(row["anchors_json"])
+            ])
+
+            upsert_candles(conn, [candle(new_open, low=110, high=111, open_price=110, close=111, volume=1)])
+            ensure_previous_day_profile(conn, "XAUUSD", None)
+            conn.execute("UPDATE chart_drawings SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?", (row["id"],))
+            ensure_previous_day_profile(conn, "XAUUSD", None)
+            rows = conn.execute("SELECT id, deleted_at FROM chart_drawings").fetchall()
+            self.assertEqual([row["id"]], [item["id"] for item in rows])
+            self.assertIsNotNone(rows[0]["deleted_at"])
+
+            upsert_candles(conn, [
+                candle(new_open + timedelta(minutes=index), low=110, high=111, open_price=110, close=111, volume=1)
+                for index in range(360)
+            ])
+            next_open = rollover + timedelta(days=1)
+            ensure_previous_day_profile(conn, "XAUUSD", next_open.isoformat())
+            next_row = conn.execute("SELECT anchors_json FROM chart_drawings WHERE deleted_at IS NULL").fetchone()
+            self.assertEqual([rollover.isoformat(), next_open.isoformat()], [
+                anchor["time"] for anchor in json.loads(next_row["anchors_json"])
+            ])
+
     def test_defaults_use_left_placement_and_30_percent_width(self) -> None:
         settings = normalize_volume_profile_settings(None)
 
