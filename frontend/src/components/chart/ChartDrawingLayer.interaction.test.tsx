@@ -92,15 +92,20 @@ afterEach(async () => {
 });
 
 describe("ChartDrawingLayer Volume Profile selection", () => {
-  it("renders a compact VP tag that selects the profile", async () => {
+  it("renders a selectable VP tag only for profiles intersecting the plot", async () => {
     const onSelect = vi.fn();
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
+    const offscreenProfiles = [[-90, -20], [810, 840], [4, 4]].map((coordinates, index) => ({
+      ...renderedDrawing,
+      drawing: { ...drawing, id: `offscreen-${index}` },
+      points: renderedDrawing.points.map((point, i) => ({ ...point, x: coordinates[i] })),
+    }));
 
     await act(async () => root?.render(
       <ChartDrawingLayer
-        drawings={[renderedDrawing]}
+        drawings={[...offscreenProfiles, renderedDrawing]}
         measure={null}
         fibExtensionPreview={null}
         priceGuide={null}
@@ -113,7 +118,9 @@ describe("ChartDrawingLayer Volume Profile selection", () => {
       />,
     ));
 
-    const tag = container.querySelector<HTMLButtonElement>('button[aria-label="Select Volume Profile"]');
+    const tags = container.querySelectorAll<HTMLButtonElement>('button[aria-label="Select Volume Profile"]');
+    expect(tags).toHaveLength(1);
+    const tag = tags[0];
     expect(tag?.textContent).toBe("VP");
     await act(async () => tag?.click());
     expect(onSelect).toHaveBeenCalledWith(drawing);

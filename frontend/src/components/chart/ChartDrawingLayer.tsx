@@ -47,11 +47,17 @@ export function volumeProfileBarWidth(rangeWidth: number, widthPct: number, magn
   return rangeWidth * Math.min(100, Math.max(10, widthPct)) / 100 * magnitude / maxMagnitude;
 }
 
-export function ChartDrawingLayer({ drawings, measure, fibExtensionPreview, priceGuide, plotWidth, selectedId, onSelect, onDelete, onMoveStart, onRangeMoveStart }: Props) {
+export function ChartDrawingLayer({ drawings: allDrawings, measure, fibExtensionPreview, priceGuide, plotWidth, selectedId, onSelect, onDelete, onMoveStart, onRangeMoveStart }: Props) {
+  const drawings = allDrawings.filter(({ drawing, points }) => {
+    if (drawing.drawing_type !== "volume_profile_fixed_range" || points.length !== 2) return true;
+    const left = Math.min(points[0].x, points[1].x);
+    const right = Math.max(points[0].x, points[1].x);
+    return right > left && right > 0 && left < plotWidth;
+  });
   return (
     <div className="pointer-events-none absolute inset-0 z-[42]">
       <svg className="absolute inset-0 h-full w-full overflow-visible" aria-hidden="true">
-        {drawings.map(({ drawing, points }) => {
+        {drawings.map(({ drawing, points, volumeProfile }) => {
           const selected = drawing.id === selectedId;
           if (drawing.drawing_type === "horizontal_line" && points[0]) {
             return (
@@ -90,9 +96,8 @@ export function ChartDrawingLayer({ drawings, measure, fibExtensionPreview, pric
             return <FibExtensionSvg key={drawing.id} points={points} plotWidth={plotWidth} selected={selected} onClick={() => onSelect(drawing)} />;
           }
           if (drawing.drawing_type === "volume_profile_fixed_range" && points.length === 2) {
-            const rendered = drawings.find((item) => item.drawing.id === drawing.id)?.volumeProfile;
-            if (!rendered) return null;
-            return <VolumeProfileSvg key={drawing.id} drawing={drawing} points={points} profile={rendered} selected={selected} onClick={() => onSelect(drawing)} />;
+            if (!volumeProfile) return null;
+            return <VolumeProfileSvg key={drawing.id} drawing={drawing} points={points} profile={volumeProfile} selected={selected} onClick={() => onSelect(drawing)} />;
           }
           return null;
         })}
@@ -168,7 +173,7 @@ export function ChartDrawingLayer({ drawings, measure, fibExtensionPreview, pric
           className="pointer-events-auto absolute bottom-16 right-4 flex items-center gap-2 rounded-lg border border-rose-400/40 bg-rose-950/90 px-3 py-2 text-xs font-semibold text-rose-100 shadow-lg hover:bg-rose-900"
           type="button"
           onClick={() => {
-            const selected = drawings.find((item) => item.drawing.id === selectedId)?.drawing;
+            const selected = allDrawings.find((item) => item.drawing.id === selectedId)?.drawing;
             if (selected) onDelete(selected);
           }}
         >
