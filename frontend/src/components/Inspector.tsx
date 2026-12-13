@@ -23,6 +23,7 @@ import { H1ExpiryEditDialog } from "./chart/H1ExpiryEditDialog";
 import { h1SetupExpiryDuration } from "./chart/setupExpiry";
 
 type InspectorProps = {
+  analystPanel?: React.ReactNode;
   accountLabels?: string[];
   payload: ChartPayload | undefined;
   onZoneUpdated: () => void;
@@ -36,7 +37,7 @@ type ToastMessage = {
 
 const TRADE_FILTER_STORAGE_KEY = "semi-bot-trade-history-filters";
 
-export function Inspector({ accountLabels = [], payload, onZoneUpdated }: InspectorProps) {
+export function Inspector({ accountLabels = [], payload, onZoneUpdated, analystPanel }: InspectorProps) {
   const selected = useChartStore((state) => state.selected);
   const activeTab = useChartStore((state) => state.inspectorTab);
   const setActiveTab = useChartStore((state) => state.setInspectorTab);
@@ -111,7 +112,7 @@ export function Inspector({ accountLabels = [], payload, onZoneUpdated }: Inspec
     <aside className="relative grid h-full min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)] overflow-hidden bg-ink-900 lg:border-l lg:border-ink-700">
       {toast ? <Toast toast={toast} onClose={() => setToast(null)} /> : null}
       <div className="border-b border-ink-700 p-3">
-        <div className="grid grid-cols-3 gap-1 rounded-lg border border-ink-700 bg-ink-950 p-1">
+        <div className="inspector-tabs grid grid-cols-4 gap-1 rounded-lg border border-ink-700 bg-ink-950 p-1">
           <button
             className={`inline-flex h-9 items-center justify-center gap-2 rounded-md text-sm font-semibold transition ${
               activeTab === "zones" ? "bg-cyan-400/15 text-cyan-100" : "text-slate-400 hover:bg-ink-800 hover:text-slate-100"
@@ -144,10 +145,14 @@ export function Inspector({ accountLabels = [], payload, onZoneUpdated }: Inspec
             <History size={16} />
             Trades
           </button>
+          <button type="button" aria-pressed={activeTab==="analyst"} onClick={()=>setActiveTab("analyst")}
+            className={activeTab==="analyst"?"rounded-md bg-violet-400/20 text-violet-100":"rounded-md text-violet-300 hover:bg-ink-800"}>
+            AI Analyst
+          </button>
         </div>
       </div>
 
-      {activeTab === "zones" ? (
+      {activeTab === "analyst" ? analystPanel : activeTab === "zones" ? (
         <ZonesTab
           importantZonesOnly={importantZonesOnly}
           onZoneUpdated={onZoneUpdated}

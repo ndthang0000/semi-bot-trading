@@ -603,11 +603,16 @@ def create_app(config_path: Path | str = DEFAULT_CONFIG_PATH, env_path: Path | s
             stacklevel=1,
         )
 
+    from .market_analyst import routes as analyst
+    analyst_dev = (analyst.j.ROOT.name.lower().endswith("-dev")
+                   and config.database.resolve() == analyst.j.FEED.resolve())
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         with closing(connect(config.database)) as conn:
             init_db(conn)
-        yield
+        async with analyst.service(analyst_dev):
+            yield
 
     app = FastAPI(title="Semi Bot Trading API", version="0.1.0", lifespan=lifespan)
     app.add_middleware(
@@ -912,6 +917,13 @@ def create_app(config_path: Path | str = DEFAULT_CONFIG_PATH, env_path: Path | s
 
     from .manual_line_replay import install_manual_replay_routes
     install_manual_replay_routes(app, config, resolved_config_path, require_auth)
+    if analyst_dev:
+        analyst.install(app, require_auth)
+    elif (analyst.j.ROOT.name.lower() == "semi-bot-trading"
+          and config.database.resolve() == analyst.j.FEED.resolve()):
+        from . import analyst_reader
+        archive = analyst.j.ROOT.with_name("semi-bot-trading-dev") / "var" / analyst.j.DB.name
+        analyst_reader.install(app, require_auth, archive)
 
     @app.get("/api/replay/line-runs")
     def replay_line_runs(

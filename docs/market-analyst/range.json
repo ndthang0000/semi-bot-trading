@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "symbol": "XAUUSD",
+  "as_of_utc": "2026-12-10T07:30:00Z",
+  "generated_at_utc": "2026-12-10T07:32:00Z",
+  "data_status": "ready",
+  "missing": [],
+  "summary": "Giá ở giữa biên H1. Chưa có vùng đủ cơ sở để ưu tiên.",
+  "change": "So với đầu phiên, giá vẫn nằm trong biên cũ và M15 vừa quay về giữa biên.",
+  "wait_for": "Chờ M15 kiểm tra một biên H1 rồi đánh giá phản ứng.",
+  "reconsider_if": "Nếu H1 đóng ngoài biên, bỏ nhận định đi ngang và xác định lại nhịp đo.",
+  "evidence": {},
+  "levels": {},
+  "priority_zone_ids": [],
+  "zones": [],
+  "scenarios": []
+}

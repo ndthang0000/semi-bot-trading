@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "symbol": "XAUUSD",
+  "as_of_utc": "2026-12-10T07:30:00Z",
+  "generated_at_utc": "2026-12-10T07:32:00Z",
+  "data_status": "blocked",
+  "missing": [
+    "H1"
+  ],
+  "summary": "Thiếu nến H1 đã đóng. Chưa thể xác định vùng theo dõi.",
+  "change": "Bản trước có đủ H1. Lần này chỉ xác minh được M15.",
+  "wait_for": "Chờ đồng bộ lại H1 và kiểm tra thời điểm đóng nến.",
+  "reconsider_if": "Bỏ qua nhận định cũ cho đến khi có báo cáo mới đủ dữ liệu.",
+  "evidence": {},
+  "levels": {},
+  "priority_zone_ids": [],
+  "zones": [],
+  "scenarios": []
+}

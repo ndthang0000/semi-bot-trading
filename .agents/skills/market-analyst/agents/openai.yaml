@@ -1,0 +1,3 @@
+interface:
+  display_name: "Market Analyst"
+  short_description: "Đọc cấu trúc XAUUSD và phản biện kịch bản theo vùng giá"

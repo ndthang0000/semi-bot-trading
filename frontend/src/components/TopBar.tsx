@@ -143,7 +143,7 @@ export function TopBar({ accountLabels = [], currentPrice, isFetching, mode, onO
       </div>
     </header>
 
-    <header className="relative z-[80] hidden h-14 items-center justify-between gap-4 border-b border-ink-700 bg-ink-900 px-4 lg:flex">
+    <header className="relative z-[80] hidden min-h-14 items-center justify-between gap-3 border-b border-ink-700 bg-ink-900 px-4 py-1 lg:flex">
       <div className="flex shrink-0 items-center gap-2.5 text-slate-100">
         <span className="whitespace-nowrap text-base font-semibold">XAUUSD</span>
         <span
@@ -156,7 +156,7 @@ export function TopBar({ accountLabels = [], currentPrice, isFetching, mode, onO
         </span>
       </div>
 
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
         {showQuickOrder ? (
           <button
             className="flex h-9 items-center gap-1.5 rounded-md border border-amber-300/40 bg-amber-400/10 px-3 text-sm font-bold text-amber-100 transition hover:bg-amber-400/20 disabled:cursor-not-allowed disabled:opacity-40"

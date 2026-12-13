@@ -296,3 +296,25 @@ end_utc = "24:00"
 [strategy.playbooks.line_reaction_v1]
 enabled = true
 pending_intent_grace_minutes = 5
+
+# Offline Market Analyst only. No order or strategy parameters.
+[market_analyst.zones]
+frames = ["H1", "H4", "D1"]
+retracements = [0.382, 0.5, 0.618]
+extensions = [1.272, 1.618]
+atr_offsets = [1, 2]
+min_leg_atr = 1.0
+half_width_h1_atr = 0.08
+max_width_h1_atr = 0.36
+near_h1_atr = 2.0
+impulse_history = 20
+impulse_body_multiple = 1.8
+max_zones = 8
+max_priority = 3
+structure_points = { swing = 35, retracement = 29, extension = 20, offset = 20 }
+fresh_points = 20
+touch_penalty = 5
+confluence_points = 8
+max_confluence = 3
+distance_points = 20
+conflict_penalty = 6

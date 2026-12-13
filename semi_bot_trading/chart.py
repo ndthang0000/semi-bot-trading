@@ -687,7 +687,7 @@ def load_live_candle(
     """Return the currently forming (live) candle from live_candles, or None."""
     row = conn.execute(
         """
-        SELECT open_time, open, high, low, close, volume
+        SELECT open_time, open, high, low, close, volume, source
         FROM live_candles
         WHERE symbol = ? AND timeframe = ?
         """,
@@ -697,6 +697,7 @@ def load_live_candle(
         return None
     return {
         "time": row["open_time"],
+        "source": row["source"],
         "open": float(row["open"]),
         "high": float(row["high"]),
         "low": float(row["low"]),
@@ -799,7 +800,7 @@ def load_chart_candles(
     if start_index is not None and start is None and end is None and closed_as_of is None:
         rows = conn.execute(
             """
-            SELECT open_time, close_time, open, high, low, close, volume
+            SELECT open_time, close_time, open, high, low, close, volume, source
             FROM candles
             WHERE symbol = ? AND timeframe = ?
             ORDER BY open_time
@@ -823,9 +824,9 @@ def load_chart_candles(
 
     rows = conn.execute(
         f"""
-        SELECT open_time, close_time, open, high, low, close, volume
+        SELECT open_time, close_time, open, high, low, close, volume, source
         FROM (
-            SELECT open_time, close_time, open, high, low, close, volume
+            SELECT open_time, close_time, open, high, low, close, volume, source
             FROM candles
             WHERE {' AND '.join(clauses)}
             ORDER BY open_time DESC
@@ -843,6 +844,7 @@ def chart_candle_rows_to_dicts(rows: list[Any]) -> list[dict[str, Any]]:
         {
             "time": row["open_time"],
             "close_time": row["close_time"],
+            "source": row["source"],
             "open": float(row["open"]),
             "high": float(row["high"]),
             "low": float(row["low"]),

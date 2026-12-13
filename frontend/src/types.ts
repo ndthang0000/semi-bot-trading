@@ -103,6 +103,7 @@ export type AddEntityKind =
   | "sell_side_liquidity";
 
 export type ChartCandle = {
+  source?: string;
   time: string;
   close_time?: string;
   open: number;

@@ -1,0 +1,156 @@
+{
+  "schema_version": 1,
+  "symbol": "XAUUSD",
+  "as_of_utc": "2026-12-10T07:30:00Z",
+  "generated_at_utc": "2026-12-10T07:32:00Z",
+  "data_status": "degraded",
+  "missing": [
+    "macro"
+  ],
+  "summary": "H1 giữ đáy cao hơn, nhưng M15 vẫn giảm. Chờ giá phản ứng tại vùng hỗ trợ.",
+  "change": "So với bản 06:00 UTC, M15 đã tạo thêm một đáy thấp hơn.",
+  "wait_for": "Sau khi chạm Z1, chờ M15 đóng trên 3344.",
+  "reconsider_if": "Bỏ kịch bản nếu H1 đóng dưới 3332 hoặc hết hạn lúc 12:30 UTC.",
+  "evidence": {
+    "E1": "Đỉnh H1 cũ 3344 đã bị phá và đáy H1 gần nhất ở 3338.",
+    "E2": "Hai đáy M15 liên tiếp thấp dần.",
+    "E3": "Swing Low H1 3300 → Swing High H1 3380.",
+    "E4": "Nến H1 03:00 UTC mở 3340, đóng 3356. Thân 16 so với trung vị 6 của 20 nến trước.",
+    "E5": "Đỉnh phiên Á 3365 nằm trong biên swing H1.",
+    "E6": "ATR(14) H1 giả lập bằng 10 tại mốc cắt. B = 3380, E = 3300."
+  },
+  "levels": {
+    "L1": 3344,
+    "L2": 3332,
+    "L3": 3365
+  },
+  "priority_zone_ids": [
+    "Z1",
+    "Z2",
+    "Z3"
+  ],
+  "zones": [
+    {
+      "id": "Z1",
+      "low": 3338,
+      "high": 3344,
+      "reason": "Đỉnh cũ H1 trùng vùng hồi 50% tại 3340.",
+      "evidence_ids": [
+        "E1",
+        "E3",
+        "E4"
+      ],
+      "fib_ratio": 0.5
+    },
+    {
+      "id": "Z2",
+      "low": 3349,
+      "high": 3350,
+      "reason": "Hồi 38,2% tại 3349,44. Chỉ có Fibo, chưa có cấu trúc độc lập.",
+      "evidence_ids": [
+        "E3"
+      ],
+      "fib_ratio": 0.382
+    },
+    {
+      "id": "Z3",
+      "low": 3329,
+      "high": 3332,
+      "reason": "Hồi 61,8% tại 3330,56, gần mức vô hiệu S1.",
+      "evidence_ids": [
+        "E3"
+      ],
+      "fib_ratio": 0.618
+    },
+    {
+      "id": "Z4",
+      "low": 3364,
+      "high": 3366,
+      "reason": "Đỉnh phiên Á 3365, mốc đối chiếu khi giá hồi.",
+      "evidence_ids": [
+        "E5"
+      ]
+    },
+    {
+      "id": "Z5",
+      "low": 3379,
+      "high": 3381,
+      "reason": "Swing High H1 3380, đầu trên của nhịp đo.",
+      "evidence_ids": [
+        "E3"
+      ]
+    },
+    {
+      "id": "Z6",
+      "low": 3389,
+      "high": 3391,
+      "reason": "B + 1 ATR = 3390, phía trên Swing High.",
+      "evidence_ids": [
+        "E3",
+        "E6"
+      ]
+    },
+    {
+      "id": "Z7",
+      "low": 3299,
+      "high": 3301,
+      "reason": "Swing Low H1 3300, gốc nhịp tăng.",
+      "evidence_ids": [
+        "E3"
+      ]
+    },
+    {
+      "id": "Z8",
+      "low": 3289,
+      "high": 3291,
+      "reason": "E − 1 ATR = 3290, phía dưới Swing Low.",
+      "evidence_ids": [
+        "E3",
+        "E6"
+      ]
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "S1",
+      "zone_id": "Z1",
+      "thesis": "Nếu vùng được giữ, theo dõi khả năng hồi về đỉnh trước.",
+      "counterargument": "M15 vẫn tạo đáy thấp hơn nên hỗ trợ có thể bị xuyên thủng.",
+      "supporting_evidence": [
+        "E1"
+      ],
+      "counter_evidence": [
+        "E2"
+      ],
+      "activate": {
+        "op": "touch_zone",
+        "tf": "M15",
+        "ref": "Z1"
+      },
+      "confirm": {
+        "op": "close_above",
+        "tf": "M15",
+        "ref": "L1"
+      },
+      "invalidate": {
+        "op": "close_below",
+        "tf": "H1",
+        "ref": "L2"
+      },
+      "objective_ids": [
+        "L3"
+      ],
+      "expires_at_utc": "2026-12-10T12:30:00Z"
+    }
+  ],
+  "fibonacci": {
+    "tf": "H1",
+    "start": 3300,
+    "end": 3380,
+    "ratios": [
+      0.382,
+      0.5,
+      0.618
+    ]
+  }
+}

@@ -1,0 +1,9 @@
+# DEV only. Local session dates, with additional full or partial closures supplied by the operator.
+closed_dates = []
+closed_slots = [] # e.g. ["2026-12-24/new_york"]
+annual_closures = ["01-01", "12-25"]
+
+[sessions]
+asia = "07:00"
+london = "07:30"
+new_york = "07:30"
