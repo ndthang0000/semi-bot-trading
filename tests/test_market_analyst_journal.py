@@ -19,8 +19,9 @@ from tests.test_market_analyst_runner import answer, packet
 
 class JournalTest(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch("semi_bot_trading.market_analyst.controls.flags",
+        switches = self.enterContext(patch("semi_bot_trading.market_analyst.controls.flags",
                                 return_value=dict(module=True,schedule=True,overlay=True,multi_agent=True)))
+        self.enterContext(patch.object(routes,"flags",switches))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name)/"journal.db"
