@@ -30,7 +30,7 @@ export const defaultZoneTypeVisibility: ZoneTypeVisibility = {
 export const enabledPlaybookKeys = new Set<PlaybookKey>(["line_reaction_v1", "quick_order_v1"]);
 export const defaultSelectedPlaybooks: PlaybookKey[] = ["line_reaction_v1"];
 
-export type InspectorTab = "zones" | "setups" | "trades";
+export type InspectorTab = "zones" | "setups" | "trades" | "analyst";
 
 export const playbookLayerRequirements: Record<
   PlaybookKey,

@@ -8,6 +8,7 @@ import { fetchAccountLabels } from "../api/accounts";
 import { fetchChartDrawings } from "../api/chartDrawings";
 import { ContextStrip } from "../components/ContextStrip";
 import { Inspector } from "../components/Inspector";
+import { useAnalystPanel } from "../components/AnalystPanel";
 import { ManualReplayWorkspace } from "../components/ManualReplayWorkspace";
 import { ReplayControls } from "../components/ReplayControls";
 import { TopBar } from "../components/TopBar";
@@ -133,6 +134,12 @@ function StandardChartPage({ newsData, onManualReplay }: ChartPageProps & { onMa
   const canKeepHistoryFrame = cachedChart?.frameKey === chartFrameKey && cachedChart.limit < effectiveLimit;
   const failedHistory = chartQuery.isError && canKeepHistoryFrame;
   const chartPayload = chartQuery.data ?? (canKeepHistoryFrame ? cachedChart.payload : undefined);
+  const aiActive = useChartStore(state => state.inspectorTab === "analyst");
+  const ai = useAnalystPanel(aiActive && (!isReplayRoute || !!chartPayload?.replay), chartPayload, (stamp) => {
+    const end = new Date(Date.parse(stamp)-900000).toISOString().replace(".000Z","+00:00");
+    candleWindow.update({at:end, timeframe:"M15", startIndex:null});
+    setMobileInspectorOpen(false);
+  }, () => setMobileInspectorOpen(false));
 
   useEffect(() => {
     if (!replayRunId || selected?.kind !== "trade" || chartQuery.data?.replay?.backtest_run_id !== replayRunId) return;
@@ -298,7 +305,7 @@ function StandardChartPage({ newsData, onManualReplay }: ChartPageProps & { onMa
   );
 
   return (
-    <div className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)] overflow-hidden bg-ink-950 pb-[calc(3.75rem+env(safe-area-inset-bottom))] text-slate-100 lg:pb-0">
+    <div className="grid h-full min-h-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] overflow-hidden bg-ink-950 pb-[calc(3.75rem+env(safe-area-inset-bottom))] text-slate-100 lg:pb-0">
       <TopBar
         accountLabels={accountLabels}
         currentPrice={lastCandle?.close ?? null}
@@ -313,7 +320,7 @@ function StandardChartPage({ newsData, onManualReplay }: ChartPageProps & { onMa
         onPracticeStart={!isReplayRoute ? () => setPickPracticeStart((current) => !current) : undefined}
       />
       <main className="grid min-h-0 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <section className={`grid min-h-0 ${isReplayRoute ? "grid-rows-[auto_auto_minmax(0,1fr)]" : "grid-rows-[auto_minmax(0,1fr)]"}`}>
+        <section className={`grid min-h-0 grid-cols-1 ${isReplayRoute ? "grid-rows-[auto_auto_minmax(0,1fr)]" : "grid-rows-[auto_minmax(0,1fr)]"}`}>
           <ContextStrip payload={chartPayload} onContextUpdated={() => chartQuery.refetch()} />
           {isReplayRoute ? (
             <ReplayControls
@@ -352,6 +359,7 @@ function StandardChartPage({ newsData, onManualReplay }: ChartPageProps & { onMa
               <button type="button" className="px-2 py-1" onClick={() => setPickPracticeStart(false)}>Cancel</button>
             </div> : null}
             <TradingChart
+              illustration={ai.overlay}
               payload={chartPayload}
               onReplayStartPick={pickPracticeStart ? (candle) => {
                 const minutes = timeframe === "H1" ? 60 : timeframe === "M15" ? 15 : 5;
@@ -366,6 +374,10 @@ function StandardChartPage({ newsData, onManualReplay }: ChartPageProps & { onMa
               onZonePersisted={handleZonePersisted}
               onDrawingsChanged={() => void drawingsQuery.refetch()}
             />
+            {ai.overlay && <button type="button" onClick={ai.hide}
+              className="absolute bottom-10 left-3 z-40 rounded-md border border-violet-400/50 bg-ink-950 px-2 py-1 text-xs text-violet-200">
+              AI · Minh họa {ai.overlay.report.mode==="replay"?"lịch sử":""} · Ẩn ×
+            </button>}
             {pagingKey === windowKey || (canKeepHistoryFrame && chartQuery.isFetching)
               || (extra > 0 && chartQuery.isPlaceholderData) ? (
               <div role="status" className="pointer-events-none absolute left-3 top-3 z-50 rounded border border-ink-700 bg-ink-950 px-2 py-1 text-xs text-cyan-200">Đang tải nến cũ…</div>
@@ -388,7 +400,7 @@ function StandardChartPage({ newsData, onManualReplay }: ChartPageProps & { onMa
           )}
         </section>
         <div className="hidden min-h-0 lg:block">
-          <Inspector accountLabels={accountLabels} payload={chartPayload} onZoneUpdated={refreshChart} />
+          <Inspector analystPanel={mobileInspectorOpen && window.innerWidth<1024?null:ai.panel} accountLabels={accountLabels} payload={chartPayload} onZoneUpdated={refreshChart} />
         </div>
       </main>
       <MobileBottomSheet
@@ -399,7 +411,7 @@ function StandardChartPage({ newsData, onManualReplay }: ChartPageProps & { onMa
         title={selected ? `Inspector · ${selected.kind}` : "Inspector"}
       >
         <div className="h-full min-h-[20rem]">
-          <Inspector accountLabels={accountLabels} payload={chartPayload} onZoneUpdated={refreshChart} />
+          <Inspector analystPanel={ai.panel} accountLabels={accountLabels} payload={chartPayload} onZoneUpdated={refreshChart} />
         </div>
       </MobileBottomSheet>
     </div>

@@ -1,0 +1,239 @@
+.inspector-tabs button {
+  min-width: 0;
+  gap: 3px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.1;
+}
+.inspector-tabs button svg {
+  display: none;
+}
+.inspector-tabs button span {
+  padding: 2px 3px;
+}
+.analyst {
+  overflow-y: auto;
+  min-width: 0;
+  min-height: 0;
+  overscroll-behavior: contain;
+  color: #cbd5e1;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  scrollbar-gutter: stable;
+  font-variant-numeric: tabular-nums;
+}
+.analyst :is(header, article, .ai-empty) {
+  display: grid;
+  gap: 10px;
+  border-bottom: 1px solid #27354a;
+  padding: 15px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.analyst header {
+  background: linear-gradient(150deg, #211f3b80, transparent);
+}
+.analyst .ai-row,
+.analyst .ai-title,
+.analyst h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.analyst .ai-title {
+  color: #ddd6fe;
+  font-size: 16px;
+  letter-spacing: -0.4px;
+}
+.analyst h3 {
+  font-size: 14px;
+  font-weight: 650;
+  color: #f1f5f9;
+}
+.analyst h3 span,
+.analyst .ai-tag {
+  color: #a5b4fc;
+  font-size: 11px;
+  font-weight: 500;
+}
+.analyst h4 {
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  margin-bottom: -6px;
+}
+.analyst :is(button, select, textarea) {
+  background: #101a29;
+  border: 1px solid #334155;
+  border-radius: 6px;
+  color: #e2e8f0;
+  min-width: 0;
+  font-size: 12px;
+  padding: 7px 8px;
+  flex: 1;
+}
+.analyst button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-weight: 550;
+}
+.analyst .ai-title + button {
+  flex: none;
+}
+.analyst .ai-action {
+  background: #c4b5fd;
+  color: #1e163c;
+  border-color: #c4b5fd;
+}
+.analyst button:hover:not(:disabled),
+.analyst button[aria-pressed="true"] {
+  background: #312951;
+  border-color: #a78bfa;
+  color: white;
+}
+.analyst button:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+}
+.analyst :focus-visible {
+  outline: 2px solid #a78bfa;
+  outline-offset: 2px;
+}
+.analyst .ai-empty {
+  justify-items: center;
+  text-align: center;
+  padding-block: 32px;
+  color: #94a3b8;
+}
+.analyst .ai-warning,
+.analyst [role="alert"] {
+  color: #fcd78d;
+  padding: 8px 10px;
+  background: #fbbf2410;
+  border-left: 2px solid #e9b74e;
+  font-size: 12px;
+}
+.analyst .ai-summary {
+  color: #e2e8f0;
+  font-size: 14px;
+}
+.analyst summary {
+  color: #a5b4fc;
+  cursor: pointer;
+  font-size: 12px;
+}
+.analyst details p,
+.analyst small {
+  display: block;
+  margin-top: 6px;
+  color: #9faec2;
+  font-size: 12px;
+}
+.analyst .ai-zone {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  padding: 9px 0;
+  border-top: 1px solid #202e42;
+}
+.analyst .ai-zone button {
+  justify-content: space-between;
+  font-size: 13px;
+}
+.analyst b {
+  color: #c4b5fd;
+}
+.analyst dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 5px;
+  font-size: 12px;
+}
+.analyst dl div {
+  display: contents;
+}
+.analyst dt {
+  color: #94a3b8;
+}
+.analyst dd {
+  text-align: right;
+  color: #e2e8f0;
+}
+.analyst textarea {
+  resize: vertical;
+  min-height: 68px;
+}
+.analyst .ai-compare > div {
+  border-left: 2px solid #475569;
+  padding-left: 10px;
+  margin: 12px 0;
+}
+.analyst .ai-compare > div:last-child {
+  border-color: #a78bfa;
+}
+@media (max-width: 1023px) {
+  .analyst :is(button, select) {
+    min-height: 40px;
+  }
+  .analyst textarea {
+    font-size: 16px;
+  }
+}
+.ai-health,
+.ai-fallback {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  background: #101a29;
+  border-radius: 8px;
+  font-size: 12px;
+}
+.ai-health strong {
+  color: #e2e8f0;
+}
+.ai-fallback {
+  background: #0c242b;
+  border: 1px solid #21535c;
+}
+.ai-fallback strong,
+.ai-fallback summary {
+  color: #99f6e4;
+}
+.ai-study progress {
+  width: 100%;
+  accent-color: #a78bfa;
+}
+.ai-study input[type="number"] {
+  width: 90px;
+  background: transparent;
+  color: inherit;
+  border: 1px solid #64748b;
+}
+.ai-study input[type="checkbox"] {
+  width: auto;
+}
+.ai-study fieldset {
+  min-width: 0;
+  margin: 6px 0;
+  border: 1px solid #475569;
+}
+.ai-study figure {
+  margin: 8px 0;
+}
+.ai-study figure svg {
+  width: 100%;
+  display: block;
+}
+.ai-study button[aria-pressed="true"] {
+  background: #6244ad;
+  color: white;
+}
+.ai-study {
+  overflow-wrap: anywhere;
+}
