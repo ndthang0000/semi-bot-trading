@@ -678,6 +678,36 @@ class MT5BrokerClient:
             return set()
         return {str(p.ticket) for p in positions}
 
+    def get_market_entry_fill(self, broker_symbol: str, order_id: str, deal_id: str) -> dict[str, Any] | None:
+        """Resolve a market fill from broker history or the exact open position."""
+        order = int(order_id) if order_id.isdecimal() else 0
+        deal = int(deal_id) if deal_id.isdecimal() else 0
+        history = self.mt5.history_deals_get(position=order) if order else None
+        fills = [
+            item for item in (history or ())
+            if item.order == order and item.entry == self.mt5.DEAL_ENTRY_IN
+            and item.symbol == broker_symbol and item.price > 0 and item.volume > 0
+        ]
+        if not fills and deal:
+            fills = [
+                item for item in (self.mt5.history_deals_get(ticket=deal) or ())
+                if item.ticket == deal and (not order or item.order == order)
+                and item.entry == self.mt5.DEAL_ENTRY_IN and item.symbol == broker_symbol
+                and item.price > 0 and item.volume > 0
+            ]
+        if fills:
+            first = min(fills, key=lambda item: item.time_msc)
+            return {
+                "price": sum(item.price * item.volume for item in fills) / sum(item.volume for item in fills),
+                "deal_id": str(first.ticket),
+                "position_id": str(first.position_id),
+            }
+        if order:
+            for position in self.mt5.positions_get(ticket=order) or ():
+                if position.ticket == order and position.symbol == broker_symbol and position.price_open > 0:
+                    return {"price": float(position.price_open), "position_id": str(position.ticket)}
+        return None
+
     def get_closed_deal_for_position(self, position_ticket: str) -> dict[str, Any] | None:
         """Find the closing deal for a position identified by its opening ticket.
 
