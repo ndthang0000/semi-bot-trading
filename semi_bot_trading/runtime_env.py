@@ -98,6 +98,11 @@ def load_dotenv(path: Path | str = ".env") -> None:
 
 def load_runtime_env(dotenv_path: Path | str = ".env") -> RuntimeEnv:
     load_dotenv(dotenv_path)
+    account_profile = env_text("ACCOUNT_PROFILE", "personal") or "personal"
+    # FTMO XAUUSD can stop accepting orders at 16:50 New York.
+    overnight_entry_cutoff, overnight_flatten = (
+        ("16:35", "16:40") if account_profile == "ftmo_challenge" else ("16:45", "16:50")
+    )
     return RuntimeEnv(
         mt5_login=env_int("MT5_LOGIN"),
         mt5_password=env_text("MT5_PASSWORD"),
@@ -121,7 +126,7 @@ def load_runtime_env(dotenv_path: Path | str = ".env") -> RuntimeEnv:
         live_evaluate_intrabar=env_bool("LIVE_EVALUATE_INTRABAR", False),
         chart_url_base=env_text("CHART_URL_BASE", "http://127.0.0.1:5173") or "http://127.0.0.1:5173",
         account_label=env_text("ACCOUNT_LABEL", "Default") or "Default",
-        account_profile=env_text("ACCOUNT_PROFILE", "personal") or "personal",
+        account_profile=account_profile,
         account_balance_scale=env_float("ACCOUNT_BALANCE_SCALE"),
         risk_per_trade_pct=env_float("RISK_PER_TRADE_PCT"),
         max_daily_loss_pct=env_float("MAX_DAILY_LOSS_PCT"),
@@ -141,8 +146,8 @@ def load_runtime_env(dotenv_path: Path | str = ".env") -> RuntimeEnv:
         weekend_flatten_time=env_text("WEEKEND_FLATTEN_TIME", "15:30") or "15:30",
         overnight_flatten_enabled=env_bool("OVERNIGHT_FLATTEN_ENABLED", True),
         overnight_flatten_timezone=env_text("OVERNIGHT_FLATTEN_TIMEZONE", "America/New_York") or "America/New_York",
-        overnight_no_new_trades_time=env_text("OVERNIGHT_NO_NEW_TRADES_TIME", "16:45") or "16:45",
-        overnight_flatten_time=env_text("OVERNIGHT_FLATTEN_TIME", "16:50") or "16:50",
+        overnight_no_new_trades_time=env_text("OVERNIGHT_NO_NEW_TRADES_TIME", overnight_entry_cutoff) or overnight_entry_cutoff,
+        overnight_flatten_time=env_text("OVERNIGHT_FLATTEN_TIME", overnight_flatten) or overnight_flatten,
         overnight_resume_time=env_text("OVERNIGHT_RESUME_TIME", "18:05") or "18:05",
         partial_take_profit_enabled=env_bool("PARTIAL_TAKE_PROFIT_ENABLED", True),
         partial_take_profit_r=env_float("PARTIAL_TAKE_PROFIT_R", 1.0) or 1.0,

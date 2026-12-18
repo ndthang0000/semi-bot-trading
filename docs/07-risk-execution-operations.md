@@ -227,10 +227,11 @@ Metrics:
 XAUUSD worker không giữ exposure qua rollover ngày thường. Mặc định, từ thứ Hai
 đến thứ Năm theo `America/New_York`:
 
-- Ngừng tạo broker order mới từ `16:45`.
-- Lúc `16:50`, cancel **tất cả** pending orders và close **tất cả** open
-  positions của symbol trên account worker, gồm bot, manual (`magic=0`) và EA
-  khác.
+- FTMO ngừng tạo broker order mới lúc `16:35` và bắt đầu flatten lúc `16:40`,
+  trước mốc đóng phiên XAUUSD thông thường `16:50`.
+- Lịch mặc định của các profile khác chặn lệnh mới lúc `16:45` và flatten lúc `16:50`.
+- Flatten hủy toàn bộ lệnh chờ và đóng toàn bộ vị thế của symbol trên account,
+  gồm bot, manual (`magic=0`) và các EA khác.
 - Cho phép entry mới lại lúc `18:05`, sau daily rollover/market break.
 - Thứ Sáu do Weekend Flatten bên dưới xử lý sớm hơn.
 
@@ -242,8 +243,8 @@ operator kiểm tra MT5 và đóng phần exposure còn lại thủ công.
 ```text
 OVERNIGHT_FLATTEN_ENABLED=true
 OVERNIGHT_FLATTEN_TIMEZONE=America/New_York
-OVERNIGHT_NO_NEW_TRADES_TIME=16:45
-OVERNIGHT_FLATTEN_TIME=16:50
+OVERNIGHT_NO_NEW_TRADES_TIME=16:35
+OVERNIGHT_FLATTEN_TIME=16:40
 OVERNIGHT_RESUME_TIME=18:05
 ```
 
