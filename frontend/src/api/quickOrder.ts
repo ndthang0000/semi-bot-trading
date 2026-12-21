@@ -1,14 +1,13 @@
 import { authFetch } from "./auth";
 
 export type QuickOrderSide = "buy" | "sell";
-export type QuickOrderType = "market" | "limit";
 
 export type QuickOrderInput = {
   symbol: string;
   account_labels: string[];
   side: QuickOrderSide;
-  order_type: QuickOrderType;
-  entry_price: number | null;
+  order_type: "limit";
+  entry_price: number;
   stop_loss: number | null;
   risk_reward: number;
 };

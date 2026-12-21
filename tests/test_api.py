@@ -75,13 +75,16 @@ class ApiTest(unittest.TestCase):
                 "symbol": "XAUUSD",
                 "account_labels": ["FTMO"],
                 "side": "buy",
-                "order_type": "market",
-                "entry_price": None,
+                "order_type": "limit",
+                "entry_price": 4295.0,
                 "stop_loss": None,
                 "risk_reward": 1.5,
                 "expires_in_minutes": 60,
             }
             try:
+                market = {**body, "order_type": "market"}
+                self.assertEqual(422, client.post("/api/quick-orders/preview", json=market).status_code)
+                self.assertEqual(422, client.post("/api/quick-orders", json=market).status_code)
                 preview = client.post("/api/quick-orders/preview", json={key: value for key, value in body.items() if key not in {"client_request_id", "expires_in_minutes"}})
                 created = client.post("/api/quick-orders", json=body)
                 duplicate = client.post("/api/quick-orders", json=body)
@@ -91,8 +94,8 @@ class ApiTest(unittest.TestCase):
 
             self.assertEqual(200, preview.status_code)
             self.assertEqual(20.0, preview.json()["atr_h1"])
-            self.assertEqual(4280.0, preview.json()["accounts"][0]["stop_loss"])
-            self.assertEqual(4330.0, preview.json()["accounts"][0]["take_profit"])
+            self.assertEqual(4275.0, preview.json()["accounts"][0]["stop_loss"])
+            self.assertEqual(4325.0, preview.json()["accounts"][0]["take_profit"])
             self.assertEqual(200, created.status_code)
             self.assertEqual(created.json()["id"], duplicate.json()["id"])
             with connect(db_path) as conn:
