@@ -2254,6 +2254,7 @@ export function TradingChart({ payload, drawings = [], spread, newsData, onEntit
         && !payload.range.requested_start && !payload.range.requested_end) ? (
         <QuickOrderOverlay
           symbol={payload.symbol}
+          chartPrice={payload.layers.candles.at(-1)?.close ?? 0}
           plotWidth={drawingPlotWidth}
           priceToY={(price) => candleSeriesRef.current?.priceToCoordinate(price) ?? null}
           clientYToPrice={priceFromClientY}

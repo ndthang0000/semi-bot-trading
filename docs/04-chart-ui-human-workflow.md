@@ -798,12 +798,12 @@ Quick Order là luồng đặt lệnh thủ công, dùng key `quick_order_v1` đ
 Trade History và Journal. Nút **Quick order** chỉ hiện khi **Quick Order V1**
 được chọn trong Playbooks và chỉ bấm được tại **Realtime · Latest**. Bỏ chọn
 playbook sẽ ẩn nút và đóng panel đang mở.
-Trader chọn BUY/SELL, nhập giá Entry cho lệnh Limit và chọn một hoặc nhiều
-account ngay trên chart. Quick Order hiện FTMO 10K và Exness Demo USD. Tài khoản đã retire
+Trader chọn BUY/SELL, Market/Limit và một hoặc nhiều account ngay trên
+chart. Quick Order hiện FTMO 10K và Exness Demo USD. Tài khoản đã retire
 và Exness Personal được ẩn khỏi form, còn lịch sử lệnh vẫn xem được. Mỗi
 worker tính lot theo `RISK_PER_TRADE_PCT` của tài khoản, hiện là 1% cho FTMO
-10K. Ba đường Entry, SL và TP hiển thị trực tiếp trên chart và có thể kéo
-theo chiều dọc.
+10K. Ba đường Entry, SL và TP hiển thị trực tiếp trên chart: Entry chỉ kéo
+được với Limit, còn SL/TP kéo theo chiều dọc.
 
 SL mặc định cách Entry `1 ATR(14) H1` từ nến H1 đã đóng gần nhất. Trader có thể
 nhập hoặc kéo SL gần hơn, nhưng không được ngắn hơn `0.618 ATR H1`; UI chặn tại
@@ -812,8 +812,11 @@ biên khi kéo và backend từ chối request thấp hơn ngưỡng này. R:R m
 và R:R. Bước `Review` dùng quote theo từng account và hiển thị trạng thái worker
 trước khi `Place order`.
 
-Backend chỉ nhận lệnh Limit và tạo một request/account dưới cùng
-`client_group_id`. Limit giữ Entry đã xác nhận, mặc định expiry 8 giờ và trader
+Backend fan-out một request/account dưới cùng `client_group_id`. Market request
+chỉ có TTL 10 giây và worker tính lại toàn bộ geometry từ bid/ask thật ngay
+trước khi gửi MT5. Nếu phản hồi Market thiếu giá khớp, worker tra deal hoặc
+position theo ticket và thử lại trong các vòng đồng bộ nếu MT5 chưa trả dữ liệu.
+Limit giữ Entry đã xác nhận, mặc định expiry 8 giờ và trader
 có thể chọn lại expiry trên form. Client request id
 được lưu unique theo account để double click hoặc retry HTTP không tạo lệnh
 trùng. Chọn `Quick Order V1` trong menu Playbooks để chỉ xem các lệnh Quick

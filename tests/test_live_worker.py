@@ -945,28 +945,30 @@ class TestProcessQuickOrders(unittest.TestCase):
         self.assertEqual("pending", row["status"])
         return client
 
-    def test_legacy_queued_market_order_cannot_execute(self):
+    def test_market_order_executes_once_with_live_atr_geometry(self):
         client = _fake_client(current_price=4300.0)
-        process_quick_orders(self._conn, self._config, self._env, client, "XAUUSDm", datetime.now(UTC))
+        with patch("semi_bot_trading.live_worker.build_risk_manager", return_value=_fake_risk_manager(lot_size=0.12)):
+            process_quick_orders(self._conn, self._config, self._env, client, "XAUUSDm", datetime.now(UTC))
+            process_quick_orders(self._conn, self._config, self._env, client, "XAUUSDm", datetime.now(UTC))
 
         quick = self._conn.execute("SELECT * FROM quick_order_requests WHERE id='quick-1'").fetchone()
-        self.assertEqual("failed", quick["status"])
-        self.assertIn("Limit", quick["failure_reason"])
-        self.assertIsNone(self._conn.execute("SELECT 1 FROM trade_orders").fetchone())
-        client.place_market_order.assert_not_called()
-        client.place_limit_order.assert_not_called()
+        execution = self._conn.execute("SELECT * FROM execution_requests").fetchone()
+        order = self._conn.execute("SELECT * FROM trade_orders").fetchone()
+        self.assertEqual("filled", quick["status"])
+        self.assertEqual("quick_order", execution["requested_by"])
+        self.assertEqual(4280.0, order["stop_loss"])
+        self.assertEqual(0.12, order["quantity"])
+        client.place_market_order.assert_called_once()
 
     def test_ftmo_quick_order_uses_environment_risk(self):
         env = replace(self._env, account_profile="ftmo_challenge", risk_per_trade_pct=1.0, max_daily_loss_pct=3.0)
         client = _fake_client(current_price=4300.0)
-        self._conn.execute("UPDATE quick_order_requests SET order_type='limit', requested_entry=4295, effective_entry=4295")
-        self._conn.commit()
         with patch("semi_bot_trading.live_worker.ftmo_news_guard_state", return_value=None), patch(
             "semi_bot_trading.live_worker.build_risk_manager", return_value=_fake_risk_manager(lot_size=0.05),
         ) as risk:
             process_quick_orders(self._conn, self._config, env, client, "XAUUSD", datetime.now(UTC))
         risk.assert_called_once_with(client, "ftmo_challenge", 1.0, env.account_balance_scale, 3.0)
-        client.place_limit_order.assert_called_once()
+        client.place_market_order.assert_called_once()
 
     def test_market_order_reconciles_missing_fill_without_sending_again(self):
         client = _fake_client(
@@ -976,13 +978,10 @@ class TestProcessQuickOrders(unittest.TestCase):
         client.get_market_entry_fill.side_effect = [None, {
             "price": 4299.95, "position_id": "11111", "deal_id": "22222",
         }]
-        candidate = _make_candidate(
-            id="quick-1", playbook="quick_order_v1", entry=4300.0,
-            stop_loss=4280.0, take_profit=[4330.0],
-        )
-        execute_candidate(self._conn, self._config, self._env, client, candidate, "XAUUSDm", lot_size=0.12)
-        sync_closed_positions(self._conn, self._config, self._env, client, "XAUUSDm")
-        sync_closed_positions(self._conn, self._config, self._env, client, "XAUUSDm")
+        with patch("semi_bot_trading.live_worker.build_risk_manager", return_value=_fake_risk_manager(lot_size=0.12)):
+            process_quick_orders(self._conn, self._config, self._env, client, "XAUUSDm", datetime.now(UTC))
+            sync_closed_positions(self._conn, self._config, self._env, client, "XAUUSDm")
+            process_quick_orders(self._conn, self._config, self._env, client, "XAUUSDm", datetime.now(UTC))
         order = self._conn.execute("SELECT * FROM trade_orders").fetchone()
         execution = self._conn.execute("SELECT * FROM execution_requests").fetchone()
         metadata = json.loads(order["metadata_json"])

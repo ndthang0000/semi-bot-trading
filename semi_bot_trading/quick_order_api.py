@@ -19,8 +19,8 @@ class QuickOrderRequest(BaseModel):
     symbol: str = Field(default="XAUUSD", min_length=1, max_length=32)
     account_labels: list[str] = Field(min_length=1, max_length=20)
     side: Literal["buy", "sell"]
-    order_type: Literal["limit"]
-    entry_price: float = Field(gt=0)
+    order_type: Literal["market", "limit"]
+    entry_price: float | None = Field(default=None, gt=0)
     stop_loss: float | None = Field(default=None, gt=0)
     risk_reward: float = Field(default=DEFAULT_RISK_REWARD, ge=1.0, le=4.0)
     expires_in_minutes: int = Field(default=8 * 60, ge=5, le=2_880)
@@ -30,8 +30,8 @@ class QuickOrderPreviewRequest(BaseModel):
     symbol: str = Field(default="XAUUSD", min_length=1, max_length=32)
     account_labels: list[str] = Field(min_length=1, max_length=20)
     side: Literal["buy", "sell"]
-    order_type: Literal["limit"]
-    entry_price: float = Field(gt=0)
+    order_type: Literal["market", "limit"]
+    entry_price: float | None = Field(default=None, gt=0)
     stop_loss: float | None = Field(default=None, gt=0)
     risk_reward: float = Field(default=DEFAULT_RISK_REWARD, ge=1.0, le=4.0)
 
@@ -74,11 +74,14 @@ def _preview(conn, body: QuickOrderPreviewRequest) -> dict:
         quote_age = datetime.now(UTC) - datetime.fromisoformat(str(quote["snapshot_at"]))
         quote_fresh = quote_age <= timedelta(seconds=60)
         market_entry = float(quote["ask"] if body.side == "buy" else quote["bid"])
-        entry = body.entry_price
-        valid = entry < market_entry if body.side == "buy" else entry > market_entry
-        if not valid:
-            relation = "below" if body.side == "buy" else "above"
-            raise HTTPException(422, f"{body.side.upper()} LIMIT entry must be {relation} current {label} price {market_entry:.2f}")
+        entry = body.entry_price if body.order_type == "limit" else market_entry
+        if entry is None:
+            raise HTTPException(422, "Limit order requires entry_price")
+        if body.order_type == "limit":
+            valid = entry < market_entry if body.side == "buy" else entry > market_entry
+            if not valid:
+                relation = "below" if body.side == "buy" else "above"
+                raise HTTPException(422, f"{body.side.upper()} LIMIT entry must be {relation} current {label} price {market_entry:.2f}")
         try:
             geometry = build_quick_order_geometry(
                 side=body.side,
@@ -146,7 +149,7 @@ def register_quick_order_routes(app, config, require_auth):
                 conn.rollback()
                 raise HTTPException(409, "Execution is unavailable for: " + ", ".join(unavailable))
             group_id = str(uuid.uuid4())
-            expires_at = now + timedelta(minutes=body.expires_in_minutes)
+            expires_at = now + timedelta(seconds=10 if body.order_type == "market" else body.expires_in_minutes * 60)
             for account in preview["accounts"]:
                 conn.execute(
                     """INSERT INTO quick_order_requests (

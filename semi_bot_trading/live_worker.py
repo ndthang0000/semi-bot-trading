@@ -2334,14 +2334,6 @@ def process_quick_orders(
             conn.commit()
             continue
 
-        if row["order_type"] == "market":
-            conn.execute(
-                "UPDATE quick_order_requests SET status='failed',failure_reason=?,updated_at=? WHERE id=?",
-                ("Quick Order supports Limit orders only", now_iso, order_id),
-            )
-            conn.commit()
-            continue
-
         claimed = conn.execute(
             "UPDATE quick_order_requests SET status='executing',updated_at=? WHERE id=? AND status IN ('queued','executing')",
             (now_iso, order_id),
