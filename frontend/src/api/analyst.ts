@@ -20,6 +20,7 @@ export type Area = {
 };
 type Condition = { op: string; tf: string; ref: string };
 export type Scenario = {
+  display_id?: string;
   id: string;
   zone_id: string;
   thesis: string;
@@ -33,6 +34,34 @@ export type Scenario = {
   counter_evidence: string[];
 };
 export type Report = Entry & {
+  session_name?: string | null;
+  review?: {
+    summary: string[];
+    partial: boolean;
+    events: { at: string; label: string }[];
+    watch: Record<string, string>;
+    notes: Record<
+      string,
+      { why: string; basis: string[]; challenge: string; weakness: string; shared: boolean }
+    >;
+  };
+  context?: {
+    price?: number;
+    atr?: number;
+    bull?: string;
+    bear?: string;
+    profiles: Record<string, { poc: number; vah: number; val: number }>;
+    gaps: Record<string, string[][]>;
+    breaks: Record<string, string[][]>;
+    zones: Record<string, string>;
+  };
+  update?: {
+    price: number;
+    at: string;
+    zones: Record<string, string>;
+    stale: boolean;
+    complete: boolean;
+  } | null;
   briefing: {
     symbol: string;
     data_status: string;
@@ -51,7 +80,15 @@ export type Report = Entry & {
     string,
     { tf: string; open_time: string; open: number; high: number; low: number; close: number; origin: string }
   >;
-  tracking: { id: string; state: string; gap: number }[];
+  tracking: {
+    id: string;
+    state: string;
+    gap: number;
+    checkpoint?: string;
+    milestones?: Record<string, string>;
+    mfe?: number;
+    mae?: number;
+  }[];
 };
 export type Job = { id: string; status: string; error?: string; as_of: string };
 export type Latest = { report: Report | null; last_run: Job | null; last_failure: Job | null };
@@ -70,7 +107,7 @@ export async function analyst<T>(path: string, body?: object, signal?: AbortSign
       response.status === 429
         ? "Quá nhiều yêu cầu. Thử lại sau."
         : response.status === 404
-          ? "Chưa có dữ liệu hoặc API DEV chưa cập nhật."
+          ? "Chưa có dữ liệu hoặc API chưa cập nhật."
           : "Lỗi API " + response.status,
     );
   return response.json();
@@ -79,8 +116,9 @@ export async function analyst<T>(path: string, body?: object, signal?: AbortSign
 export function availableAt(entry: Entry, replayAt?: string) {
   if (!replayAt) return true;
   const cursor = Date.parse(replayAt);
-  return Date.parse(entry.as_of) <= cursor &&
-    (entry.mode === "replay" || Date.parse(entry.published) <= cursor);
+  return (
+    Date.parse(entry.as_of) <= cursor && (entry.mode === "replay" || Date.parse(entry.published) <= cursor)
+  );
 }
 
 export function blocked(report: Report, chart?: ChartPayload) {
@@ -100,10 +138,30 @@ export function blocked(report: Report, chart?: ChartPayload) {
   return "";
 }
 
+export function zoneStyle(report: Report, zone: Area) {
+  switch (report.context?.zones?.[zone.id]) {
+    case "support":
+      return { side: "BUY", color: "#34d399" };
+    case "resistance":
+      return { side: "SELL", color: "#fb565f" };
+    default:
+      return { side: "", color: "#a78bfa" };
+  }
+}
+
+export function toggleZone(items: Illustration[], next: Illustration) {
+  const active = items.filter((i) => i.report.id === next.report.id);
+  const existing = active.find((i) => i.zone.id === next.zone.id);
+  const rest = active.filter((i) => i.zone.id !== next.zone.id);
+  if (existing && (!next.scenario || next.scenario.id === existing.scenario?.id)) return rest;
+  return [...rest, next];
+}
+
 export function guides({ report, zone, scenario }: Illustration) {
   const lines = new Map<number, [string, string]>();
-  lines.set(zone.low, ["Đáy vùng", "#a78bfa"]);
-  lines.set(zone.high, ["Đỉnh vùng", "#a78bfa"]);
+  const { color } = zoneStyle(report, zone);
+  lines.set(zone.low, ["Đáy vùng", color]);
+  lines.set(zone.high, ["Đỉnh vùng", color]);
   if (scenario) {
     const levels = report.briefing.levels;
     lines.set(levels[scenario.confirm.ref], ["Xác nhận", "#c4b5fd"]);
@@ -141,3 +199,23 @@ export function session(asOf: string) {
       .join(" · ") || "Ngoài phiên chính"
   );
 }
+
+export type AreaOrder = "distance" | "priority" | "price";
+export const distanceTo = (z: Area, p: number) => Math.max(0, z.low - p, p - z.high);
+export function orderedAreas(report: Report, mode: AreaOrder, price?: number) {
+  const zones = sortedAreas(report);
+  if (mode === "price") return zones.sort((a, b) => b.high - a.high);
+  if (mode !== "distance" || price == null) return zones;
+  zones.sort((a, b) => distanceTo(a, price) - distanceTo(b, price));
+  return zones;
+}
+export function visibleAreas(zones: Area[], price?: number) {
+  if (price == null || zones.length <= 3) return zones;
+  const lower = zones.find((z) => z.high < price),
+    upper = zones.find((z) => z.low > price);
+  const selected = new Set([lower, upper].filter((z): z is Area => !!z));
+  for (const zone of zones) if (selected.size < 3) selected.add(zone);
+  return zones.filter((z) => selected.has(z));
+}
+export const terminalState = (state?: string) =>
+  ["invalidated", "expired", "completed", "ambiguous", "incomplete"].includes(state || "");

@@ -970,6 +970,30 @@ class TestProcessQuickOrders(unittest.TestCase):
         risk.assert_called_once_with(client, "ftmo_challenge", 1.0, env.account_balance_scale, 3.0)
         client.place_market_order.assert_called_once()
 
+    def test_market_order_reconciles_missing_fill_without_sending_again(self):
+        client = _fake_client(
+            current_price=4300.0, open_tickets={"11111"},
+            place_market_result={"order": 11111, "deal": 0, "price": 0, "retcode": 10009},
+        )
+        client.get_market_entry_fill.side_effect = [None, {
+            "price": 4299.95, "position_id": "11111", "deal_id": "22222",
+        }]
+        with patch("semi_bot_trading.live_worker.build_risk_manager", return_value=_fake_risk_manager(lot_size=0.12)):
+            process_quick_orders(self._conn, self._config, self._env, client, "XAUUSDm", datetime.now(UTC))
+            sync_closed_positions(self._conn, self._config, self._env, client, "XAUUSDm")
+            process_quick_orders(self._conn, self._config, self._env, client, "XAUUSDm", datetime.now(UTC))
+        order = self._conn.execute("SELECT * FROM trade_orders").fetchone()
+        execution = self._conn.execute("SELECT * FROM execution_requests").fetchone()
+        metadata = json.loads(order["metadata_json"])
+        self.assertEqual(4299.95, order["entry_price"])
+        self.assertEqual(4299.95, metadata["broker_position_entry_price"])
+        self.assertEqual("22222", metadata["broker_deal_id"])
+        self.assertNotIn("broker_entry_pending", metadata)
+        self.assertEqual(4300.0, execution["entry_price"])
+        self.assertEqual(4280.0, order["stop_loss"])
+        self.assertEqual([4330.0], json.loads(order["take_profit_json"]))
+        client.place_market_order.assert_called_once()
+
     def test_pending_limit_replace_cancels_old_ticket_and_requeues_new_levels(self):
         client = self._place_pending_limit()
         replacement = {

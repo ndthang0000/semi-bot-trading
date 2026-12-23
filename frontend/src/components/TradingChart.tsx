@@ -117,10 +117,10 @@ import type {
   VolumeProfileSettings,
 } from "../types";
 
-import { guides, type Illustration } from "../api/analyst";
+import { guides, zoneStyle, type Illustration } from "../api/analyst";
 
 type TradingChartProps = {
-  illustration?: Illustration;
+  illustration?: Illustration[];
   payload: ChartPayload;
   drawings?: ChartDrawing[];
   spread?: SpreadSummary | null;
@@ -167,7 +167,7 @@ const MIN_ZONE_DURATION_SECONDS = 60;
 
 
 export function TradingChart({ payload, illustration, drawings = [], spread, newsData, onEntityCreated, onZonePersisted, onDrawingsChanged, onReplayLineSelect, focusReplayLine, onPracticeDraft, onReplayStartPick, practiceDrawings, viewIdentity, onLoadOlder }: TradingChartProps) {
-  const band = useRef<HTMLDivElement>(null);
+  const bands = useRef(new Map<string,HTMLDivElement>());
   const illustrationRef = useRef(illustration);
   illustrationRef.current = illustration;
   const saveDrawing = practiceDrawings?.create ?? createChartDrawing;
@@ -418,13 +418,17 @@ export function TradingChart({ payload, illustration, drawings = [], spread, new
 
     const width = container.clientWidth;
     const plotWidth = chartPlotWidth(chart, width);
-    if (band.current && illustrationRef.current) {
-      const {low,high} = illustrationRef.current.zone;
-      const top = series.priceToCoordinate(high);
-      const bottom = series.priceToCoordinate(low);
-      if (top!==null && bottom!==null) {
-        Object.assign(band.current.style,{top:Math.min(top,bottom)+"px",height:Math.max(1,Math.abs(bottom-top))+"px",width:plotWidth+"px"});
+    for (const {zone} of illustrationRef.current ?? []) {
+      const band = bands.current.get(zone.id);
+      if (!band) continue;
+      const top = series.priceToCoordinate(zone.high);
+      const bottom = series.priceToCoordinate(zone.low);
+      if (top===null || bottom===null) {
+        band.style.display="none";
+        continue;
       }
+      Object.assign(band.style,{display:"block",top:Math.min(top,bottom)+"px",
+        height:Math.max(1,Math.abs(bottom-top))+"px",width:plotWidth+"px"});
     }
     const height = container.clientHeight;
     const timeScale = chart.timeScale();
@@ -2149,14 +2153,23 @@ export function TradingChart({ payload, illustration, drawings = [], spread, new
 
   useEffect(() => {
     const chart = chartRef.current, series = candleSeriesRef.current;
-    if (!illustration || !chart || !series) return;
-    const levels = guides(illustration);
+    if (!illustration?.length || !chart || !series) return;
+    const levels = new Map<number,[string,string]>();
+    for (const item of illustration) {
+      const {side}=zoneStyle(item.report,item.zone);
+      const label=[item.zone.display_id??"AI",side].filter(Boolean).join(" ");
+      for (const [value,[title,color]] of guides(item)) {
+        const existing=levels.get(value);
+        const text=item.scenario ? label+" · "+title : label;
+        levels.set(value,[existing ? existing[0]+" / "+text : text,color]);
+      }
+    }
     const lines = Array.from(levels, ([price,[title,color]]) => series.createPriceLine({
-      price,color,title:"AI · "+title,lineStyle:LineStyle.Dashed,lineWidth:1,axisLabelVisible:true,
+      price,color,title,lineStyle:LineStyle.Dashed,lineWidth:1,axisLabelVisible:true,
     }));
     const frame = requestAnimationFrame(()=>{
       const candles = payloadRef.current.layers.candles;
-      const at = Date.parse(illustration.report.as_of);
+      const at = Date.parse(illustration[0].report.as_of);
       const index = candles.findIndex(c=>Date.parse(c.close_time ?? c.time)>=at);
       if (index>=0) {
         const range = chart.timeScale().getVisibleLogicalRange();
@@ -2272,7 +2285,13 @@ export function TradingChart({ payload, illustration, drawings = [], spread, new
         className="absolute inset-0"
         onClick={clearSelection}
       />
-      {illustration && <div aria-hidden ref={band} className="pointer-events-none absolute left-0 z-[5] bg-violet-400/15"/>}
+      {illustration?.map(({report,zone})=>{
+        const {side,color}=zoneStyle(report,zone);
+        return <div key={zone.id} aria-hidden data-ai-zone={zone.display_id} data-side={side}
+          ref={node=>{if(node) bands.current.set(zone.id,node); else bands.current.delete(zone.id);}}
+          style={{backgroundColor:color+"26"}}
+          className="pointer-events-none absolute left-0 z-[12]"/>;
+      })}
       {selectedCandleMarker ? (
         <div
           className="pointer-events-none absolute z-[16] rounded-sm border border-cyan-200/90 bg-cyan-300/10 shadow-[0_0_8px_rgba(103,232,249,0.45)]"

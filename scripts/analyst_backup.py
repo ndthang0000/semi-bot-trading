@@ -1,4 +1,4 @@
-"""Online SQLite backup. Refuse overwrites or paths outside the DEV backup directory."""
+"""Online SQLite backup. Refuse overwrites or paths outside the local backup directory."""
 import argparse
 import sqlite3
 from contextlib import closing
@@ -28,14 +28,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--restore-copy",type=Path,help="Prepare a separate checked copy for offline recovery")
     args = parser.parse_args()
-    if not ROOT.name.lower().endswith("-dev"):
-        raise RuntimeError("DEV only")
+    if ROOT.name.lower() != "semi-bot-trading" and not ROOT.name.lower().endswith("-dev"):
+        raise RuntimeError("Unknown checkout")
     folder = DB.parent/"analyst-backups"
     folder.mkdir(parents=True,exist_ok=True)
     if args.restore_copy:
         source = args.restore_copy.resolve()
         if source.parent != folder.resolve() or source.suffix != ".sqlite3":
-            raise ValueError("Use a DEV journal backup")
+            raise ValueError("Use a local journal backup")
         copy_checked(source,DB.with_suffix(datetime.now(UTC).strftime(".recovered-%Y%m%dT%H%M%SZ.sqlite3")))
     else:
         copy_checked(DB,folder/datetime.now(UTC).strftime("journal-%Y%m%dT%H%M%SZ.sqlite3"))

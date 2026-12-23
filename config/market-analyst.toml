@@ -3,6 +3,9 @@ closed_dates = []
 closed_slots = [] # e.g. ["2026-12-24/new_york"]
 annual_closures = ["01-01", "12-25"]
 
+# Verified broker closures only. UTC interval pairs [start, end), both timezone-aware.
+verified_breaks_utc = []
+
 [sessions]
 asia = "07:00"
 london = "07:30"

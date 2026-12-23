@@ -146,9 +146,8 @@ def run(args, report):
         info = mt.terminal_info()
         if not info or not info.connected or not mt.symbol_info(BROKER):
             raise RuntimeError("Exness terminal disconnected or XAUUSDm unavailable")
-        targets = {"dev": (ROOT / "var/trading.sqlite3", LIMITS)}
-        if args.live_db:
-            targets["live"] = (args.live_db, HIGH)
+        live = ROOT.name.lower() == "semi-bot-trading"
+        targets = {"live" if live else "dev": (ROOT / "var/trading.sqlite3", HIGH if live else LIMITS)}
         for label, (path, frames) in targets.items():
             report[label] = {}
             with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True, timeout=10)) as db:
@@ -167,7 +166,6 @@ def run(args, report):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--terminal", type=Path, required=True)
-    parser.add_argument("--live-db", type=Path, help="Optional LIVE database, H4/D1 only")
     parser.add_argument("--audit", action="store_true", help="Scan the entire configured history window")
     args = parser.parse_args()
     target = ROOT / "var/candle-sync-status.json"

@@ -19,12 +19,30 @@ def markdown(item):
                 "previous_broker_day": "thiếu profile phiên trước",
                 "current_broker_day": "thiếu profile phiên hiện tại",
                 "previous_day": "thiếu biên ngày trước", "previous_week": "thiếu biên tuần trước"}
+    for tf in ("M15","H1","H4","D1"):
+        warnings[tf+".gaps"] = tf+" có khoảng nghỉ chưa xác minh"
+        warnings[tf+".ema200"] = tf+" chưa đủ 200 nến liên tục"
     gaps = [warnings.get(k, k) for k in b.missing if not (k.endswith(".ema200") and k.split(".")[0] in b.missing)]
     lines = ["# XAUUSD · Báo cáo nghiên cứu", "",
-             f"**{'Replay' if b.replay else 'DEV'} · {local(b.as_of_utc)} giờ Việt Nam** · {item['source']} · M15 đóng {fmt(p['price'])}",
+             f"**{'Replay' if b.replay else item.get('environment', 'DEV')} · {local(b.as_of_utc)} giờ Việt Nam** · {item['source']} · M15 đóng {fmt(p['price'])}",
              f"Lập lúc {local(b.generated_at_utc)} giờ Việt Nam." + (" Các điều kiện chỉ áp dụng tại mốc lịch sử." if b.replay else ""),
              "", "Giới hạn dữ liệu — " + ", ".join(gaps or ["Không có"]), "",
              "## Tổng quan", "", b.summary, ""]
+    from .skill_v2 import review
+    extra=review(item)
+    if extra:
+        lines += ["**Căn cứ** · " + " / ".join(extra["summary"]), ""]
+        if extra["events"]:
+            lines += ["## Diễn biến từ bản trước",""]
+            if extra["partial"]: lines += ["Chuỗi nến không liên tục. Chỉ liệt kê mốc quan sát được.",""]
+            for event in extra["events"]:
+                lines.append("- " + local(parse(event["at"])) + " VN · " + event["label"])
+            lines.append("")
+        for key,note in extra["notes"].items():
+            zone=p["zones"][key]
+            lines += [f"### {key} · {fmt(zone['low'])}–{fmt(zone['high'])}", "", note["why"], "",
+                      " / ".join(note["basis"]), "", "**Phản biện** · "+note["weakness"],note["challenge"],""]
+            if note["shared"]: lines += ["Có mốc chung nguồn, không tính là xác nhận độc lập.",""]
     aliases = {z.id: z.display_id or z.id for z in b.zones}
     for zid in b.priority_zone_ids:
         area = p["zones"][aliases[zid]]
@@ -50,9 +68,10 @@ def markdown(item):
         lines.extend([f"### {i}. {kind} tại {aliases[s.zone_id]} · {'tăng' if up else 'giảm'}", "",
                       s.thesis, "", f"- Cơ sở · {b.evidence[s.supporting_evidence[0]]}",
                       f"- Phản biện · {s.counterargument} ({b.evidence[s.counter_evidence[0]]})",
+                      *([f"- Dấu hiệu phân biệt · {extra['watch'][s.display_id]}"] if extra else []),
                       f"- Sau khi M15 chạm {aliases[s.zone_id]}, chờ {s.confirm.tf} đóng "
                       f"{'trên' if up else 'dưới'} {fmt(levels[s.confirm.ref])}.",
-                      f"- Vô hiệu nếu H1 đóng {'dưới' if up else 'trên'} {fmt(levels[s.invalidate.ref])}.",
+                      f"- Sau khi chạm vùng, vô hiệu nếu H1 đóng {'dưới' if up else 'trên'} {fmt(levels[s.invalidate.ref])}.",
                       f"- Mốc đối chiếu · {fmt(levels[s.objective_ids[0]])} ({opt['target_zone']}). "
                       f"{expiry} {local(s.expires_at_utc)} giờ Việt Nam.", ""])
     lines.extend(["## Nguồn", "", "Thời điểm nến nguồn bên dưới theo UTC."])

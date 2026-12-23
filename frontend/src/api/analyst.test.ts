@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { analyst, availableAt, blocked, guides, session, sortedAreas, type Report } from "./analyst";
+import { toggleZone, zoneStyle, orderedAreas, visibleAreas, terminalState, analyst, availableAt, blocked, guides, session, sortedAreas, type Report } from "./analyst";
 import type { ChartPayload } from "../types";
 import { authFetch } from "./auth";
 
@@ -97,4 +97,30 @@ describe("AI Analyst requests", () => {
     await expect(analyst("/latest")).rejects.toThrow("offline");
     await expect(analyst("/runs", {})).rejects.toThrow("Quá nhiều");
   });
+});
+
+it("orders by price or distance without dropping the opposite side",()=>{
+  const zones=[101,102,103,85].map((low,i)=>({...zone,id:String(i),low,high:low+0.5}));
+  const ranked=orderedAreas({...report,briefing:{...report.briefing,zones}},"distance",100);
+  expect(visibleAreas(ranked,100).map(z=>z.low)).toEqual([101,102,85]);
+  expect(orderedAreas({...report,briefing:{...report.briefing,zones}},"price")[0].low).toBe(103);
+  expect(terminalState("invalidated")).toBe(true);
+  expect(terminalState("confirmed")).toBe(false);
+});
+
+it("toggles each zone independently and uses the original role",()=>{
+ const r={...report,id:"A",context:{zones:{a:"support",b:"resistance"},profiles:{},gaps:{},breaks:{}}};
+ const a={report:r,zone};
+ const b={report:r,zone:r.briefing.zones[1]};
+ const both=toggleZone(toggleZone([],a),b);
+ expect(both).toEqual([a,b]);
+ expect(zoneStyle(r,zone).side).toBe("BUY");
+ expect(zoneStyle(r,b.zone).side).toBe("SELL");
+ expect(zoneStyle(report,zone).side).toBe("");
+ expect(toggleZone(both,a)).toEqual([b]);
+ expect(toggleZone([b],b)).toEqual([]);
+ expect(toggleZone(both,{...a,report:{...r,id:"B"}})).toHaveLength(1);
+ const scenario={...a,scenario:{id:"s"} as Report["briefing"]["scenarios"][number]};
+ expect(toggleZone(both,scenario)).toEqual([b,scenario]);
+ expect(toggleZone([b,scenario],scenario)).toEqual([b]);
 });

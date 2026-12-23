@@ -145,7 +145,7 @@ export function Inspector({ accountLabels = [], payload, onZoneUpdated, analystP
             <History size={16} />
             Trades
           </button>
-          <button type="button" aria-pressed={activeTab==="analyst"} onClick={()=>setActiveTab("analyst")}
+          <button type="button" data-tab="ai-analyst" aria-pressed={activeTab==="analyst"} onClick={()=>setActiveTab("analyst")}
             className={activeTab==="analyst"?"rounded-md bg-violet-400/20 text-violet-100":"rounded-md text-violet-300 hover:bg-ink-800"}>
             AI Analyst
           </button>

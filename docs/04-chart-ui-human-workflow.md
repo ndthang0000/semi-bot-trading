@@ -814,7 +814,9 @@ trước khi `Place order`.
 
 Backend fan-out một request/account dưới cùng `client_group_id`. Market request
 chỉ có TTL 10 giây và worker tính lại toàn bộ geometry từ bid/ask thật ngay
-trước khi gửi MT5. Limit giữ Entry đã xác nhận, mặc định expiry 8 giờ và trader
+trước khi gửi MT5. Nếu phản hồi Market thiếu giá khớp, worker tra deal hoặc
+position theo ticket và thử lại trong các vòng đồng bộ nếu MT5 chưa trả dữ liệu.
+Limit giữ Entry đã xác nhận, mặc định expiry 8 giờ và trader
 có thể chọn lại expiry trên form. Client request id
 được lưu unique theo account để double click hoặc retry HTTP không tạo lệnh
 trùng. Chọn `Quick Order V1` trong menu Playbooks để chỉ xem các lệnh Quick

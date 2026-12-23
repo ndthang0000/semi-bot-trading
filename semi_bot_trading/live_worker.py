@@ -3813,8 +3813,12 @@ def execute_candidate(
         # the deal ticket when the order-ticket lookup returns nothing.
         broker_order_id = str(result.get("order") or "")
         broker_deal_id = str(result.get("deal") or "")
-        # Limit orders report price=0 until filled; fall back to exec_entry.
-        fill_price = float(result.get("price") or exec_entry)
+        fill_price = float(result.get("price") or 0)
+        needs_fill_lookup = (
+            exec_order_type == "market" and candidate.get("playbook") == "quick_order_v1" and fill_price <= 0
+        )
+        fill = _lookup_market_entry_fill(client, broker_symbol, broker_order_id, broker_deal_id) if needs_fill_lookup else None
+        fill_price = float(fill["price"]) if fill else fill_price or exec_entry
         conn.execute(
             """
             UPDATE execution_requests
@@ -3849,6 +3853,10 @@ def execute_candidate(
                 locked=locked_partial is not None,
             )
         )
+        if fill:
+            _record_market_entry_fill(trade_metadata, fill)
+        elif needs_fill_lookup:
+            trade_metadata["broker_entry_pending"] = True
         conn.execute(
             """
             INSERT INTO trade_orders (
@@ -4535,6 +4543,26 @@ def _round_lot_volume(value: float) -> float:
     return round(max(value, 0.0), 2)
 
 
+def _lookup_market_entry_fill(
+    client: MT5BrokerClient, broker_symbol: str, order_id: str, deal_id: str,
+) -> dict[str, Any] | None:
+    try:
+        fill = client.get_market_entry_fill(broker_symbol, order_id, deal_id)
+        return fill if isinstance(fill, dict) and float(fill.get("price") or 0) > 0 else None
+    except Exception:
+        logger.warning("Could not confirm Market fill for order %s", order_id, exc_info=True)
+        return None
+
+
+def _record_market_entry_fill(metadata: dict[str, Any], fill: dict[str, Any]) -> None:
+    metadata.pop("broker_entry_pending", None)
+    metadata["broker_position_entry_price"] = float(fill["price"])
+    if fill.get("deal_id"):
+        metadata["broker_deal_id"] = fill["deal_id"]
+    if fill.get("position_id"):
+        metadata["broker_position_id"] = fill["position_id"]
+
+
 def sync_closed_positions(
     conn: Connection,
     config: AppConfig,
@@ -4590,18 +4618,30 @@ def sync_closed_positions(
         already_closed = str(row["status"]) == "closed"
         broker_order_id = str(metadata.get("broker_order_id", ""))
         broker_deal_id = str(metadata.get("broker_deal_id", ""))
+        if metadata.get("broker_entry_pending"):
+            fill = _lookup_market_entry_fill(client, broker_symbol, broker_order_id, broker_deal_id)
+            if fill:
+                _record_market_entry_fill(metadata, fill)
+                conn.execute(
+                    "UPDATE trade_orders SET entry_price = ?, metadata_json = ?, updated_at = ? WHERE id = ?",
+                    (fill["price"], json.dumps(metadata), now, row["id"]),
+                )
+                conn.commit()
+                broker_deal_id = str(metadata.get("broker_deal_id", ""))
+        broker_position_id = str(metadata.get("broker_position_id", ""))
 
         # Skip if we have no reference ticket at all.
         if not broker_order_id and not broker_deal_id:
             continue
 
         # Skip if either ticket still appears in the open-positions list.
-        if broker_order_id in open_tickets or broker_deal_id in open_tickets:
+        if broker_order_id in open_tickets or broker_deal_id in open_tickets or broker_position_id in open_tickets:
             continue
 
         # Try the order ticket first (position_id == order ticket in hedging mode).
         # Fall back to the deal ticket for netting-mode brokers.
-        deal = client.get_closed_deal_for_position(broker_order_id) if broker_order_id else None
+        position_ticket = broker_position_id or broker_order_id
+        deal = client.get_closed_deal_for_position(position_ticket) if position_ticket else None
         if deal is None and broker_deal_id and broker_deal_id != broker_order_id:
             deal = client.get_closed_deal_for_position(broker_deal_id)
         if deal is None:
@@ -4675,11 +4715,15 @@ def sync_closed_positions(
             metadata["broker_position_opened_at"] = str(deal["open_time_iso"])
         if deal.get("open_price"):
             metadata["broker_position_entry_price"] = float(deal["open_price"])
+        reconciled_entry = None
+        if broker_entry and metadata.pop("broker_entry_pending", None):
+            reconciled_entry = float(broker_entry)
         conn.execute(
             """
             UPDATE trade_orders
             SET status = 'closed',
                 opened_at = COALESCE(opened_at, ?),
+                entry_price = COALESCE(?, entry_price),
                 close_price = ?,
                 pnl = ?,
                 pnl_r = ?,
@@ -4688,7 +4732,7 @@ def sync_closed_positions(
                 updated_at = ?
             WHERE id = ?
             """,
-            (opened_at or None, close_price, pnl, pnl_r, closed_at, json.dumps(metadata), now, row["id"]),
+            (opened_at or None, reconciled_entry, close_price, pnl, pnl_r, closed_at, json.dumps(metadata), now, row["id"]),
         )
         closed_any = True
         if not already_closed:

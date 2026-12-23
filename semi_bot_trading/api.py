@@ -922,8 +922,7 @@ def create_app(config_path: Path | str = DEFAULT_CONFIG_PATH, env_path: Path | s
     elif (analyst.j.ROOT.name.lower() == "semi-bot-trading"
           and config.database.resolve() == analyst.j.FEED.resolve()):
         from . import analyst_reader
-        archive = analyst.j.ROOT.with_name("semi-bot-trading-dev") / "var" / analyst.j.DB.name
-        analyst_reader.install(app, require_auth, archive)
+        analyst_reader.install(app, require_auth, analyst.j.DB)
 
     @app.get("/api/replay/line-runs")
     def replay_line_runs(

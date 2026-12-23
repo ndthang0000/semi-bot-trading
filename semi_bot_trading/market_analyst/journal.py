@@ -1,4 +1,4 @@
-"""Transactional DEV journal. No write connection to trading.sqlite3."""
+"""Transactional local journal. No write connection to trading.sqlite3."""
 import hashlib
 import json
 import sqlite3
@@ -9,7 +9,10 @@ from uuid import uuid4
 from .schemas import Briefing
 from .snapshot import ROOT, parse
 
-DB = ROOT / "var/market-analyst-dev.sqlite3"
+from .controls import environment
+
+ENV = environment(ROOT)
+DB = ROOT / "var" / ("market-analyst-live.sqlite3" if ENV == "LIVE" else "market-analyst-dev.sqlite3")
 FEED = ROOT / "var/trading.sqlite3"
 DDL = """
 CREATE TABLE IF NOT EXISTS runs(
@@ -26,6 +29,8 @@ CREATE TABLE IF NOT EXISTS scenarios(id TEXT PRIMARY KEY, briefing_id TEXT REFER
  parent TEXT REFERENCES scenarios, root TEXT, version INTEGER, state TEXT, checkpoint TEXT, gap INTEGER);
 CREATE TABLE IF NOT EXISTS scenario_events(scenario_id TEXT REFERENCES scenarios, at TEXT,
  kind TEXT, details TEXT, PRIMARY KEY(scenario_id,at,kind));
+CREATE TABLE IF NOT EXISTS analyst_excursions(
+ scenario_id TEXT PRIMARY KEY REFERENCES scenarios, mfe REAL, mae REAL);
 CREATE TABLE IF NOT EXISTS feedback(id TEXT PRIMARY KEY, briefing_id TEXT REFERENCES briefings,
  username TEXT, rating TEXT, note TEXT, created TEXT);
 CREATE TABLE IF NOT EXISTS analyst_slots(
@@ -37,6 +42,8 @@ CREATE TABLE IF NOT EXISTS analyst_maps(
  run_id TEXT PRIMARY KEY REFERENCES runs, zones TEXT);
 CREATE TABLE IF NOT EXISTS analyst_exports(
  run_id TEXT PRIMARY KEY REFERENCES briefings, payload TEXT NOT NULL, error TEXT);
+CREATE TABLE IF NOT EXISTS analyst_previous_observations(
+ id TEXT PRIMARY KEY REFERENCES briefings, as_of TEXT, version TEXT);
 CREATE TABLE IF NOT EXISTS analyst_study(
  id INTEGER PRIMARY KEY CHECK(id=1), version TEXT, started TEXT, manifest TEXT);
 CREATE TABLE IF NOT EXISTS analyst_cases(
@@ -68,8 +75,10 @@ def connect(path=DB, *, write=False):
     db.row_factory = sqlite3.Row
     try:
         db.execute("PRAGMA foreign_keys=ON")
-        db.executescript(DDL)
+        from .operations import TABLES, migrate
+        db.executescript(DDL+TABLES)
         db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+        if write: migrate(db)
         yield db
         db.commit()
     finally:
@@ -98,13 +107,17 @@ def recover(db):
                   WHERE status='running' AND started<?""", (now(), stale))
 
 
-def claim(db, rid=None):
+def claim(db, rid=None, slot=None):
     recover(db)
     if db.execute("SELECT 1 FROM runs WHERE status='running'").fetchone():
         return None
-    return db.execute("""UPDATE runs SET status='running',started=? WHERE id=(
+    claimed = db.execute("""UPDATE runs SET status='running',started=? WHERE id=(
         SELECT id FROM runs WHERE status='queued' AND (? IS NULL OR id=?) ORDER BY created LIMIT 1)
         RETURNING *""", (now(), rid, rid)).fetchone()
+    if claimed:
+        from .operations import pin
+        pin(db,claimed["id"],slot)
+    return claimed
 
 
 def geometry(b, s):
@@ -162,7 +175,7 @@ def publish(db, rid, item, *, legacy=False):
     db.executemany("INSERT INTO scenario_events VALUES(?,?,?,?)",
                    [(s.id, start, "waiting", "{}") for s in b.scenarios])
     meta = json.loads(run["metadata"] or "{}")
-    meta.update({k: item.get(k) for k in ("usage","skill_hash","snapshot_hash","size")})
+    meta.update({k: item.get(k) for k in ("usage","skill_hash","snapshot_hash","size","model_reported")})
     meta.update(schema=b.schema_version, model=item.get("model","codex-cli/default"), legacy=legacy)
     db.execute("UPDATE runs SET status='published',finished=?,metadata=? WHERE id=?", (at,encode(meta),rid))
     item["briefing"] = b.model_dump(mode="json")
@@ -171,8 +184,11 @@ def publish(db, rid, item, *, legacy=False):
 
 
 def save_snapshot(db, rid, snap):
+    run=db.execute("SELECT mode,source FROM runs WHERE id=?", (rid,)).fetchone()
+    if run["mode"]=="current" and (snap.get("environment",ENV)!=ENV or snap.get("source",run["source"])!=run["source"]):
+        raise ValueError("Unexpected feed or environment")
     config = (ROOT/"config/trading.toml").read_bytes()
     db.execute("INSERT INTO snapshots VALUES(?,?,?)", (rid,snap["data_hash"],encode(snap)))
     db.execute("UPDATE runs SET metadata=? WHERE id=?",
                (encode(dict(config_hash=hashlib.sha256(config).hexdigest(), snapshot_hash=snap["data_hash"],
-                            environment="DEV", model="codex-cli/default", schema=2)),rid))
+                            environment=snap.get("environment",ENV), model="codex-cli/default", schema=2)),rid))

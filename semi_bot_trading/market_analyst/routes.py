@@ -28,7 +28,7 @@ Mode = Literal["current", "replay"]
 
 
 class RunRequest(Contract):
-    source: Source = "mt5:XAUUSDm"
+    source: Literal["mt5:XAUUSDm"] = "mt5:XAUUSDm"
     as_of: AwareDatetime | None = None
 
 
@@ -104,6 +104,13 @@ def source_bars(db, rid, item):
             with closing(sqlite3.connect(j.FEED.as_uri()+"?mode=ro", uri=True)) as feed:
                 feed.row_factory = sqlite3.Row
                 feed.execute("BEGIN")
+                # This read-only connection belongs only to one historical report.
+                # Never join archived quotes into the Standard chart or replay.
+                if item["source"] == "mt5:XAUUSDc" and feed.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='xau_legacy_archive'"
+                ).fetchone():
+                    feed.execute("""CREATE TEMP VIEW candles AS SELECT * FROM main.xau_legacy_archive
+                                    WHERE source='mt5:XAUUSDc'""")
                 return match_bars(snapshot, item, feed)
         except (sqlite3.Error, ValueError):
             logging.warning("Archived candles unavailable for %s", rid)
@@ -169,6 +176,8 @@ def detail(db, rid):
             zone["reason"] = item["briefing"]["evidence"][zone["evidence_ids"][0]]
     item["changes"] = json.loads(item["changes"])
     item["tracking"] = [dict(r) for r in db.execute("SELECT * FROM scenarios WHERE briefing_id=?",(rid,))]
+    from .dashboard import enrich
+    enrich(db,item)
     return item
 
 

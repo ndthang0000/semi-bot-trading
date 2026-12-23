@@ -374,10 +374,9 @@ function StandardChartPage({ newsData, onManualReplay }: ChartPageProps & { onMa
               onZonePersisted={handleZonePersisted}
               onDrawingsChanged={() => void drawingsQuery.refetch()}
             />
-            {ai.overlay && <button type="button" onClick={ai.hide}
-              className="absolute bottom-10 left-3 z-40 rounded-md border border-violet-400/50 bg-ink-950 px-2 py-1 text-xs text-violet-200">
-              AI · Minh họa {ai.overlay.report.mode==="replay"?"lịch sử":""} · Ẩn ×
-            </button>}
+            {ai.overlayHistorical && <span className="pointer-events-none absolute bottom-10 left-3 z-40 rounded-md bg-ink-950 px-2 py-1 text-xs text-amber-300">
+              AI · Minh họa lịch sử
+            </span>}
             {pagingKey === windowKey || (canKeepHistoryFrame && chartQuery.isFetching)
               || (extra > 0 && chartQuery.isPlaceholderData) ? (
               <div role="status" className="pointer-events-none absolute left-3 top-3 z-50 rounded border border-ink-700 bg-ink-950 px-2 py-1 text-xs text-cyan-200">Đang tải nến cũ…</div>

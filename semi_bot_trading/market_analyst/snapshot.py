@@ -193,8 +193,14 @@ def references(daily, intraday, cutoff):
     end = cutoff.replace(hour=0, minute=0, second=0, microsecond=0)
     while not has_trading_time(end - STEP["D1"], end):
         end -= STEP["D1"]
+    sunday = None
+    if (end - STEP["D1"]).weekday() == 6:
+        sunday = extrema([b for b in daily if parse(b["close_time"]) == end])
+        end -= 2 * STEP["D1"]
     levels = {"previous_week": extrema(last_week) if set(range(5)) <= days else None,
               "previous_day": extrema([b for b in daily if parse(b["close_time"]) == end])}
+    if sunday:
+        levels["sunday"] = sunday
     for name, zone, hour in (("asia", "Asia/Tokyo", 9), ("london", "Europe/London", 8),
                              ("new_york", "America/New_York", 8)):
         start = datetime.combine(cutoff.date(), datetime.min.time(), ZoneInfo(zone)).replace(
@@ -219,11 +225,32 @@ def build_snapshot(db, cutoff, *, source, symbol="XAUUSD", environment="DEV"):
             for tf, limit in LIMITS.items()}
     minutes = read_bars(db, symbol, source, "M1", cutoff, VOLUME_PROFILE_SESSION_LOOKBACK_BARS)
     # Never bridge a missing trading interval when constructing higher-frame legs.
+    # Only explicit broker closures can excuse an otherwise tradable gap.
+    overrides = []
+    if source == "mt5:XAUUSDm":
+        calendar_path = ROOT / "config/market-analyst.toml"
+        if calendar_path.is_file():
+            cal = tomllib.loads(calendar_path.read_text(encoding="utf8"))
+            overrides = [(parse(a),parse(b)) for a,b in cal.get("verified_breaks_utc",[])]
+            if any(not a.tzinfo or not b.tzinfo or a>=b for a,b in overrides):
+                raise ValueError("Invalid verified broker closure")
+    def unexpected(a,b):
+        left,right = parse(a),parse(b)
+        for start,stop in sorted(overrides):
+            if stop <= left or start >= right:
+                continue
+            if start > left and has_trading_time(left,start):
+                return True
+            left = max(left,stop)
+        return left < right and has_trading_time(left,right)
     interruptions = {}
+    scheduled = {}
     for tf in ("H4","D1"):
         rows = bars[tf]
-        gaps = [(a["close_time"], b["open_time"]) for a,b in zip(rows,rows[1:])
-                if has_trading_time(parse(a["close_time"]),parse(b["open_time"]))]
+        pauses = [(a["close_time"], b["open_time"]) for a,b in zip(rows,rows[1:])
+                  if a["close_time"]!=b["open_time"]]
+        gaps = [(a,b) for a,b in pauses if unexpected(a,b)]
+        scheduled[tf] = [g for g in pauses if g not in gaps]
         if gaps:
             interruptions[tf] = gaps
             bars[tf] = [b for b in rows if b["open_time"] >= gaps[-1][1]]
@@ -244,7 +271,7 @@ def build_snapshot(db, cutoff, *, source, symbol="XAUUSD", environment="DEV"):
         if tf in ("H1", "M15") and len(data) < 15:
             blockers.append(f"{tf}.insufficient_history")
         if tf in ("H1", "M15"):
-            gaps = [(a, b) for a, b in frames[tf]["gaps"] if has_trading_time(parse(a), parse(b))]
+            gaps = [(a, b) for a, b in frames[tf]["gaps"] if unexpected(a,b)]
             frames[tf]["unexpected_gaps"] = gaps
             if gaps:
                 missing.append(f"{tf}.gaps")
@@ -252,6 +279,9 @@ def build_snapshot(db, cutoff, *, source, symbol="XAUUSD", environment="DEV"):
                     blockers.append(f"{tf}.recent_gap")
         if len(data) < 200:
             missing.append(f"{tf}.ema200")
+    if source=="mt5:XAUUSDm":
+        for tf,f in frames.items():
+            f["scheduled_breaks"] = scheduled.get(tf,[g for g in f["gaps"] if not unexpected(*g)])
     if closed:
         blockers.append("market_closed")
     if "fallback" in tick_source:

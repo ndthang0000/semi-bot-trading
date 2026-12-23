@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { ArrowDown, ArrowUp, Check, LoaderCircle, X } from "lucide-react";
 import { fetchNonRetiredAccountLabels } from "../../api/accounts";
 import { useQueryClient } from "@tanstack/react-query";
@@ -20,9 +20,12 @@ const clamp = (value: number, min: number, max: number) => Math.min(Math.max(val
 const round = (value: number) => Math.round(value * 100) / 100;
 const DEFAULT_STOP_ATR = 1;
 const MIN_STOP_ATR = 0.618;
-const minimumStopPrice = (entry: number, side: QuickOrderSide, atr: number) => side === "buy"
-  ? Math.floor((entry - atr * MIN_STOP_ATR) * 100) / 100
-  : Math.ceil((entry + atr * MIN_STOP_ATR) * 100) / 100;
+const minimumStopPrice = (entry: number, side: QuickOrderSide, atr: number | null) => {
+  const distance = Math.max(0.01, (atr ?? 0) * MIN_STOP_ATR);
+  return side === "buy"
+    ? Math.floor((entry - distance) * 100) / 100
+    : Math.ceil((entry + distance) * 100) / 100;
+};
 const RR_OPTIONS = Array.from({ length: 13 }, (_, index) => 1 + index * 0.25);
 const EXPIRY_OPTIONS = [
   { value: 15, label: "15 phút" },
@@ -43,7 +46,7 @@ export function QuickOrderOverlay({ symbol, chartPrice, plotWidth, priceToY, cli
   const [accounts, setAccounts] = useState<string[]>([]);
   const [selectedAccounts, setSelectedAccounts] = useState<string[]>([]);
   const [side, setSide] = useState<QuickOrderSide>("buy");
-  const [orderType, setOrderType] = useState<QuickOrderType>("market");
+  const [orderType, setOrderType] = useState<QuickOrderType>("limit");
   const [entry, setEntry] = useState(chartPrice);
   const [stop, setStop] = useState(chartPrice - 10);
   const [rr, setRr] = useState(1.5);
@@ -54,6 +57,13 @@ export function QuickOrderOverlay({ symbol, chartPrice, plotWidth, priceToY, cli
   const [placed, setPlaced] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dragging = useRef<Level | null>(null);
+  const stopEdited = useRef(false);
+  const draftRevision = useRef(0);
+  const invalidatePreview = useCallback(() => {
+    draftRevision.current++;
+    setPreview(null);
+    setError(null);
+  }, []);
 
   const geometry = useMemo(() => {
     const distance = Math.abs(entry - stop);
@@ -75,9 +85,10 @@ export function QuickOrderOverlay({ symbol, chartPrice, plotWidth, priceToY, cli
 
   const loadPreview = async (
     nextAccounts = selectedAccounts,
-    requestedStop: number | null = atr === null ? null : stop,
+    requestedStop: number | null = atr === null && !stopEdited.current ? null : stop,
   ) => {
     if (nextAccounts.length === 0) return null;
+    const revision = draftRevision.current;
     setLoading(true);
     setError(null);
     try {
@@ -85,6 +96,7 @@ export function QuickOrderOverlay({ symbol, chartPrice, plotWidth, priceToY, cli
         symbol, account_labels: nextAccounts, side, order_type: orderType,
         entry_price: orderType === "limit" ? entry : null, stop_loss: requestedStop, risk_reward: rr,
       });
+      if (revision !== draftRevision.current) return null;
       const first = result.accounts[0];
       setAtr(result.atr_h1);
       setEntry(first.entry);
@@ -92,6 +104,7 @@ export function QuickOrderOverlay({ symbol, chartPrice, plotWidth, priceToY, cli
       setPreview(result);
       return result;
     } catch (reason) {
+      if (revision !== draftRevision.current) return null;
       setPreview(null);
       setError(reason instanceof Error ? reason.message : "Không thể preview Quick Order.");
       return null;
@@ -102,15 +115,25 @@ export function QuickOrderOverlay({ symbol, chartPrice, plotWidth, priceToY, cli
 
   useEffect(() => {
     if (!open) return;
+    let active = true;
+    const openedRevision = draftRevision.current;
     setPlaced(false);
     setPreview(null);
     setError(null);
     void fetchNonRetiredAccountLabels().then((labels) => {
+      if (!active) return;
       const availableLabels = quickOrderAccountLabels(labels);
       setAccounts(availableLabels);
       setSelectedAccounts(availableLabels);
-      if (availableLabels.length > 0) void loadPreview(availableLabels, null);
-    }).catch((reason) => setError(reason instanceof Error ? reason.message : "Không thể tải account."));
+      if (availableLabels.length > 0 && openedRevision === draftRevision.current) void loadPreview(availableLabels);
+    }).catch((reason) => {
+      if (active) setError(reason instanceof Error ? reason.message : "Không thể tải account.");
+    });
+    return () => {
+      active = false;
+      draftRevision.current++;
+      dragging.current = null;
+    };
     // Initial quote/ATR load only; later changes require an explicit Review.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -126,8 +149,10 @@ export function QuickOrderOverlay({ symbol, chartPrice, plotWidth, priceToY, cli
     const nextEntry = orderType === "market" ? quoteEntry(nextSide) : entry;
     setSide(nextSide);
     setEntry(round(nextEntry));
-    if (atr !== null) setStop(round(nextSide === "buy" ? nextEntry - atr * DEFAULT_STOP_ATR : nextEntry + atr * DEFAULT_STOP_ATR));
-    setPreview(null);
+    const stopDistance = atr !== null ? atr * DEFAULT_STOP_ATR : geometry.distance;
+    setStop(round(nextSide === "buy" ? nextEntry - stopDistance : nextEntry + stopDistance));
+    stopEdited.current = false;
+    invalidatePreview();
   };
 
   const changeOrderType = (nextType: QuickOrderType) => {
@@ -139,7 +164,7 @@ export function QuickOrderOverlay({ symbol, chartPrice, plotWidth, priceToY, cli
     setOrderType(nextType);
     setEntry(round(nextEntry));
     if (atr !== null) setStop(round(side === "buy" ? nextEntry - atr * DEFAULT_STOP_ATR : nextEntry + atr * DEFAULT_STOP_ATR));
-    setPreview(null);
+    invalidatePreview();
   };
 
   useEffect(() => {
@@ -147,9 +172,9 @@ export function QuickOrderOverlay({ symbol, chartPrice, plotWidth, priceToY, cli
       const level = dragging.current;
       if (!level) return;
       const price = clientYToPrice(event.clientY);
-      if (price === null || atr === null) return;
+      if (price === null) return;
       event.preventDefault();
-      setPreview(null);
+      invalidatePreview();
       if (level === "entry") {
         const next = round(price);
         if (orderType === "market") setOrderType("limit");
@@ -157,6 +182,7 @@ export function QuickOrderOverlay({ symbol, chartPrice, plotWidth, priceToY, cli
         const boundary = minimumStopPrice(next, side, atr);
         setStop((current) => round(side === "buy" ? Math.min(current, boundary) : Math.max(current, boundary)));
       } else if (level === "stop") {
+        stopEdited.current = true;
         const boundary = minimumStopPrice(entry, side, atr);
         setStop(round(side === "buy" ? Math.min(price, boundary) : Math.max(price, boundary)));
       } else if (level === "target" && geometry.distance > 0) {
@@ -173,7 +199,7 @@ export function QuickOrderOverlay({ symbol, chartPrice, plotWidth, priceToY, cli
       window.removeEventListener("pointerup", end);
       window.removeEventListener("blur", end);
     };
-  }, [atr, clientYToPrice, entry, geometry.distance, orderType, side]);
+  }, [atr, clientYToPrice, entry, geometry.distance, invalidatePreview, orderType, side]);
 
   if (!open) return null;
   const beginDrag = (level: Level) => (event: ReactPointerEvent) => {
@@ -246,19 +272,19 @@ export function QuickOrderOverlay({ symbol, chartPrice, plotWidth, priceToY, cli
             {(["buy", "sell"] as const).map((value) => <button key={value} type="button" onClick={() => changeSide(value)} className={`flex items-center justify-center gap-1.5 rounded py-1.5 text-xs font-black ${side === value ? value === "buy" ? "bg-emerald-500/25 text-emerald-200" : "bg-rose-500/25 text-rose-200" : "text-slate-500"}`}>{value === "buy" ? <ArrowUp size={14} strokeWidth={2.8} /> : <ArrowDown size={14} strokeWidth={2.8} />}{value.toUpperCase()}</button>)}
           </div>
           <div className="grid grid-cols-2 rounded-lg border border-ink-700 bg-ink-900 p-1">
-            {(["market", "limit"] as const).map((value) => <button key={value} type="button" onClick={() => changeOrderType(value)} className={`rounded py-1.5 text-xs font-bold ${orderType === value ? "bg-cyan-400/20 text-cyan-100" : "text-slate-500"}`}>{value.toUpperCase()}</button>)}
+            {(["market", "limit"] as const).map((value) => <button key={value} type="button" disabled={value === "market"} onClick={() => changeOrderType(value)} className={`rounded py-1.5 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-50 ${orderType === value ? "bg-cyan-400/20 text-cyan-100" : "text-slate-500"}`}>{value.toUpperCase()}</button>)}
           </div>
         </div>
         <div className={`mt-3 grid gap-2 text-[10px] ${orderType === "limit" ? "grid-cols-[1.35fr_1.35fr_0.9fr_0.9fr]" : "grid-cols-[1.35fr_1.35fr_0.9fr]"}`}>
-          <label className="text-slate-400">Entry<input disabled={orderType === "market"} value={entry} onChange={(e) => { setEntry(Number(e.target.value)); setPreview(null); }} type="number" step="0.1" className="mt-1 w-full rounded border border-ink-700 bg-ink-900 px-2 py-1.5 text-xs text-slate-100 disabled:text-slate-500" /></label>
-          <label className="text-slate-400">Stop<input value={stop} onChange={(e) => { setStop(Number(e.target.value)); setPreview(null); }} type="number" step="0.1" className="mt-1 w-full rounded border border-ink-700 bg-ink-900 px-2 py-1.5 text-xs text-slate-100" /></label>
-          <label className="text-slate-400">R:R<select value={rr} onChange={(e) => { setRr(Number(e.target.value)); setPreview(null); }} className="mt-1 w-full rounded border border-ink-700 bg-ink-900 px-2 py-1.5 text-xs text-slate-100">{!RR_OPTIONS.some((value) => Math.abs(value - rr) < 0.001) ? <option value={rr}>{rr.toFixed(2)}R</option> : null}{RR_OPTIONS.map((value) => <option key={value} value={value}>{value.toFixed(2)}R</option>)}</select></label>
+          <label className="text-slate-400">Entry<input disabled={orderType === "market"} value={entry} onChange={(e) => { setEntry(Number(e.target.value)); invalidatePreview(); }} type="number" step="0.1" className="mt-1 w-full rounded border border-ink-700 bg-ink-900 px-2 py-1.5 text-xs text-slate-100 disabled:text-slate-500" /></label>
+          <label className="text-slate-400">Stop<input value={stop} onChange={(e) => { stopEdited.current = true; setStop(Number(e.target.value)); invalidatePreview(); }} type="number" step="0.1" className="mt-1 w-full rounded border border-ink-700 bg-ink-900 px-2 py-1.5 text-xs text-slate-100" /></label>
+          <label className="text-slate-400">R:R<select value={rr} onChange={(e) => { setRr(Number(e.target.value)); invalidatePreview(); }} className="mt-1 w-full rounded border border-ink-700 bg-ink-900 px-2 py-1.5 text-xs text-slate-100">{!RR_OPTIONS.some((value) => Math.abs(value - rr) < 0.001) ? <option value={rr}>{rr.toFixed(2)}R</option> : null}{RR_OPTIONS.map((value) => <option key={value} value={value}>{value.toFixed(2)}R</option>)}</select></label>
           {orderType === "limit" ? <label className="text-slate-400">Expiry<select value={expiryMinutes} onChange={(e) => setExpiryMinutes(Number(e.target.value))} className="mt-1 w-full rounded border border-ink-700 bg-ink-900 px-2 py-1.5 text-xs text-slate-100">{EXPIRY_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label> : null}
         </div>
         <div className="mt-3 max-h-24 space-y-1 overflow-auto rounded-lg border border-ink-800 bg-ink-900/60 p-2">
           {accounts.map((account) => {
             const accountPreview = preview?.accounts.find((item) => item.account_label === account);
-            return <label key={account} className="flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={selectedAccounts.includes(account)} onChange={() => { setSelectedAccounts((current) => current.includes(account) ? current.filter((item) => item !== account) : [...current, account]); setPreview(null); }} /><span className="min-w-0 flex-1 truncate">{account}</span>{accountPreview ? <span className={accountPreview.execution_ready ? "text-emerald-300" : "text-rose-300"}>{accountPreview.execution_ready ? "READY" : accountPreview.worker_status.toUpperCase()}</span> : null}</label>;
+            return <label key={account} className="flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={selectedAccounts.includes(account)} onChange={() => { setSelectedAccounts((current) => current.includes(account) ? current.filter((item) => item !== account) : [...current, account]); invalidatePreview(); }} /><span className="min-w-0 flex-1 truncate">{account}</span>{accountPreview ? <span className={accountPreview.execution_ready ? "text-emerald-300" : "text-rose-300"}>{accountPreview.execution_ready ? "READY" : accountPreview.worker_status.toUpperCase()}</span> : null}</label>;
           })}
           {accounts.length === 0 ? <span className="text-xs text-slate-500">Chưa có worker account.</span> : null}
         </div>

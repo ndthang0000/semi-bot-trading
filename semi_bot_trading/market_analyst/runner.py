@@ -1,4 +1,4 @@
-"""DEV research only. No broker, account or execution integration."""
+"""Market research only. No broker, account or execution integration."""
 import argparse
 import hashlib
 import json
@@ -28,8 +28,8 @@ def prior(folder, zones, replay=True):
     if folder == OUT and j.DB.is_file():
         with closing(sqlite3.connect(j.DB.as_uri()+"?mode=ro",uri=True)) as db:
             row = db.execute("""SELECT r.artifact,b.data FROM briefings b JOIN runs r USING(id)
-                WHERE r.source=? AND r.mode=? AND r.as_of<? ORDER BY r.as_of DESC LIMIT 1""",
-                (zones["source"],"replay" if replay else "current",zones["as_of_utc"])).fetchone()
+                WHERE r.source=? AND r.mode=? AND r.as_of<? AND (r.mode='replay' OR b.published<=?) ORDER BY r.as_of DESC LIMIT 1""",
+                (zones["source"],"replay" if replay else "current",zones["as_of_utc"],zones["as_of_utc"])).fetchone()
             if not row:
                 return None
             b = Briefing.model_validate_json(row[1])
@@ -64,13 +64,19 @@ def context(run,b):
                            if b.schema_version == 2])
 
 
-def prepare(snapshot, folder, replay=True):
-    if snapshot.get("environment") != "DEV":
-        raise ValueError("DEV snapshots only")
-    zones = build_map(snapshot)
+def prepare(snapshot, folder, replay=True, variant="v1"):
+    from .controls import environment
+    expected = "DEV" if replay else environment(ROOT)
+    if not expected or snapshot.get("environment") != expected:
+        raise ValueError("Unexpected snapshot environment")
+    zones = build_map(snapshot) if replay else build_map(snapshot, intraday=True)
     data = packet(snapshot, zones, prior(folder, zones, replay))
+    if variant=="v2":
+        from .skill_v2 import enrich,compile_prompt
+        return compile_prompt(enrich(data,snapshot,zones),SKILL,MAX_BYTES)
+    if variant!="v1": raise ValueError("Unknown skill version")
     skill = "\n".join((SKILL / name).read_text(encoding="utf8") for name in
-                      ("SKILL.md", "references/method.md"))
+                      ("references/v1.md", "references/method.md"))
     payload = (skill + "\nRESEARCH PACKET\n" + json.dumps(data, ensure_ascii=False)).encode()
     if len(payload) > MAX_BYTES:
         raise ValueError("packet too large")
@@ -113,10 +119,10 @@ def login():
     return exe, env
 
 
-def invoke(exe, env, payload):
+def invoke(exe, env, payload, schema_type=Analysis):
     with TemporaryDirectory(prefix="market-review-") as temp:
         schema, output = Path(temp)/"schema.json", Path(temp)/"answer.json"
-        schema.write_text(json.dumps(Analysis.model_json_schema()), encoding="utf8")
+        schema.write_text(json.dumps(schema_type.model_json_schema()), encoding="utf8")
         cmd = [exe, "--no-daemon", "exec", "--ignore-user-config", "--skip-git-repo-check",
                "--sandbox", "read-only", "--ephemeral", "--json", "-c", 'web_search="disabled"']
         for feature in ("shell_tool", "unified_exec", "apps", "plugins", "multi_agent"):
@@ -153,23 +159,35 @@ def export(run, approved):
     return run / "briefing.md"
 
 
-def execute(snapshot, folder=OUT, preview=False, *, replay=True, on_start=None, on_publish=None):
-    data, payload, skill_hash = prepare(snapshot, folder, replay)
+def execute(snapshot, folder=OUT, preview=False, *, replay=True, on_start=None, on_publish=None,variant="v1"):
+    data, payload, skill_hash = prepare(snapshot, folder, replay, variant)
     if preview:
         return dict(bytes=len(payload), choices=len(data["choices"]), zones=len(data["zones"]))
+    from .skill_v2 import AnalysisV2,verify
     exe, env = login()
     run = reserve(folder, datetime.now(UTC))
-    metadata = dict(source=snapshot["source"], snapshot_hash=snapshot["data_hash"],
+    metadata = dict(variant=variant, packet_hash=hashlib.sha256(json.dumps(data,sort_keys=True,ensure_ascii=False).encode()).hexdigest(),
+                    modules=data.get("modules",[]), size_warning=len(payload)>48000, environment=snapshot.get("environment", "DEV"), source=snapshot["source"], snapshot_hash=snapshot["data_hash"],
                     skill_hash=skill_hash, as_of=data["as_of"], size=len(payload))
     try:
+        metadata["input_hash"]=hashlib.sha256(payload).hexdigest()
+        metadata["cli_version"]=None
+        if os.path.isfile(exe):
+            try:
+                info=subprocess.run([exe,"--version"],capture_output=True,env=env,timeout=5)
+                if info.returncode==0:
+                    metadata["cli_version"]=info.stdout.decode("utf8",errors="replace").strip()[:80]
+            except (OSError,subprocess.TimeoutExpired):
+                pass
         if on_start:
-            on_start(run, metadata | {"input_hash": hashlib.sha256(payload).hexdigest()})
+            on_start(run, metadata)
         (run / "prompt.txt").write_bytes(payload)
-        raw, usage, *models = invoke(exe, env, payload)
+        raw, usage, *models = invoke(exe, env, payload, AnalysisV2) if variant=="v2" else invoke(exe, env, payload)
         metadata["model"] = (models and models[0]) or "codex-cli/default"
+        metadata["model_reported"]=bool(models and models[0])
         metadata["usage"] = usage
         try:
-            briefing, answer = validate(raw, data, datetime.now(UTC))
+            briefing, answer = (verify if variant=="v2" else validate)(raw, data, datetime.now(UTC))
             if not replay:
                 briefing = Briefing.model_validate(briefing.model_dump() | {"replay": False})
         except ValueError as exc:

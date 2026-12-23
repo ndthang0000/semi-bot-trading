@@ -1,0 +1,3 @@
+# scenario analysis
+
+Return zero to three distinct supplied choices in order of usefulness. Prefer a plausible primary path, a genuinely different alternative only where supported, or abstain. Rejection and breakout at one zone require different observed behaviour. For each choose exactly one applicable support and a different applicable counter from the choice lists. Explain mechanism in thesis, strongest opposing evidence in counterargument, and early distinguishing behaviour in watch. On breakouts the challenged barrier can itself be counterevidence. No formal triggers, prices, expiry or probabilities in text. Python appends the exact rule.

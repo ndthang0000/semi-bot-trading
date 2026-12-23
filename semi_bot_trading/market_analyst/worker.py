@@ -1,4 +1,4 @@
-"""Single-pass DEV worker, also used by the manual CLI."""
+"""Single-pass Analyst worker, also used by the manual CLI."""
 import json
 import sqlite3
 import sys
@@ -20,7 +20,9 @@ def feed():
 
 def catch_up():
     with closing(feed()) as candles, j.connect(write=True) as db:
-        track(db, candles)
+        if not db.execute("""SELECT 1 FROM analyst_incidents i WHERE scope='data'
+                AND NOT EXISTS(SELECT 1 FROM analyst_resolutions r WHERE r.id=i.id)""").fetchone():
+            track(db, candles)
     repair_exports()
 
 
@@ -71,14 +73,15 @@ def run_claimed(run):
         from .evaluation import fingerprint
         with j.connect(write=True) as db:
             if db.execute("SELECT 1 FROM analyst_study").fetchone():
-                metadata["version"] = fingerprint()[0]
+                metadata["version"] = fingerprint()[0] if version["variant"]=="v1" else version["versions"]["comparison"]
+            metadata.update(version["versions"])
             meta = json.loads(db.execute("SELECT metadata FROM runs WHERE id=?", (rid,)).fetchone()[0])
             db.execute("UPDATE runs SET artifact=?,metadata=? WHERE id=?",
                        (folder.name,j.encode(meta | metadata),rid))
 
     def publish(item):
         from .controls import flags
-        if not flags()["module"]:
+        if not flags()["module"] or (j.ENV=="LIVE" and not flags()["schedule"]):
             raise RuntimeError("Analyst disabled")
         with j.connect(write=True) as db:
             # The scheduler may have been asleep over the preceding scenario's close.
@@ -89,11 +92,24 @@ def run_claimed(run):
             j.publish(db,rid,item)
 
     try:
+        if j.ENV == "LIVE":
+            from .controls import flags
+            with j.connect() as db:
+                scheduled = db.execute("SELECT 1 FROM analyst_attempts WHERE run_id=?", (rid,)).fetchone()
+            if not scheduled or not flags()["schedule"] or run["mode"] != "current" or run["source"] != "mt5:XAUUSDm":
+                raise RuntimeError("Expected a scheduled LIVE run")
+        from .operations import pin,manifest
+        from .controls import halted
+        with j.connect(write=True) as db:
+            if halted(db): raise RuntimeError("Integrity review required")
+            version=pin(db,rid)
+            if version["versions"]["comparison"]!=manifest(version["variant"])["versions"]["comparison"]:
+                raise RuntimeError("Method changed after claim")
         t = parse(run["as_of"])
         if run["mode"] == "current" and datetime.now(UTC)-t > timedelta(minutes=20):
-            raise RuntimeError("stale DEV candle")
+            raise RuntimeError("stale candle")
         with closing(feed()) as candles:
-            snap = build_snapshot(candles,t,source=run["source"])
+            snap = build_snapshot(candles,t,source=run["source"],environment=j.ENV)
         with j.connect(write=True) as db:
             j.save_snapshot(db,rid,snap)
         if snap["blockers"]:
@@ -108,7 +124,7 @@ def run_claimed(run):
             scheduled = db.execute("SELECT 1 FROM analyst_attempts WHERE run_id=?", (rid,)).fetchone()
             if not scheduled and manual_used(db,datetime.now(UTC)) >= MANUAL_LIMIT:
                 raise RuntimeError("daily manual budget exhausted")
-        return runner.execute(snap,replay=run["mode"]=="replay",on_start=started,on_publish=publish)
+        return runner.execute(snap,replay=run["mode"]=="replay",on_start=started,on_publish=publish,variant=version["variant"])
     except Exception as exc:
         reason = str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__
         with j.connect(write=True) as db:
@@ -135,6 +151,8 @@ def run_claimed(run):
 
 def manual(source, cutoff):
     from .controls import flags, halted
+    if j.ENV != "DEV":
+        raise RuntimeError("DEV checkout required")
     with j.connect(write=True) as db:
         if not flags()["module"] or halted(db):
             raise RuntimeError("Analyst disabled")
