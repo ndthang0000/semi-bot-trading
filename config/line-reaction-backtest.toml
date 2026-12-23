@@ -35,8 +35,8 @@ limit_ttl_minutes = 60
 trade_sessions = ["asian", "london", "london_ny", "new_york"]
 
 [line.recovery_price_by_session]
-asian = 8.0
-london = 7.0
+asian = 9.0
+london = 8.0
 london_ny = 12.0
 new_york = 10.0
 

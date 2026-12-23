@@ -595,7 +595,7 @@ def run_line_reaction_backtest(
     manual = line_source == "manual-replay"
     if line_source not in {"h1-swing", "h1-fibonacci", "manual-replay"}:
         raise ValueError(f"Unsupported Line source: {line_source}")
-    if (line_config.target_mode != "fixed_rr" or line_config.partial_enabled):
+    if line_config.uses_wave_target or line_config.partial_enabled:
         raise ValueError("This simulator supports fixed RR with partial/BE off")
     if limit < 1:
         raise ValueError("Line Reaction limit must be positive")

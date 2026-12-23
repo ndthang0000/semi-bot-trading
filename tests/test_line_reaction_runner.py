@@ -60,7 +60,7 @@ class LineReactionRunnerTest(unittest.TestCase):
             payload = api.post.call_args.kwargs["json"]
             self.assertEqual(payload["direction"], "long")
             self.assertEqual(payload["candle_close_utc"], data["closed_m15"]["close_time"])
-            self.assertEqual(payload["config"]["recovery_price_by_session"]["london"], 7)
+            self.assertEqual(payload["config"]["recovery_price_by_session"]["london"], 8)
             self.assertEqual(payload["config"]["trade_sessions"], ["london"])
             native = conn.execute("SELECT decision_json FROM agent_runs").fetchone()[0]
             self.assertEqual(json.loads(native)["proposals"][0], proposal)

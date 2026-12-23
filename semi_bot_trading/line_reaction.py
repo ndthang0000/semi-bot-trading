@@ -17,8 +17,8 @@ AUTO_LIMIT_RETRACE_PER_RATIO = 0.10
 AUTO_LIMIT_MAX_RETRACE = 0.45
 STOP_LOOKBACK_BARS = 4
 DEFAULT_SESSION_RECOVERY_PRICES = {
-    "asian": 8.0,
-    "london": 7.0,
+    "asian": 9.0,
+    "london": 8.0,
     "london_ny": 12.0,
     "new_york": 10.0,
 }
@@ -27,6 +27,8 @@ DEFAULT_LINE_TRADE_SESSIONS = tuple(DEFAULT_SESSION_RECOVERY_PRICES)
 
 class LineConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    recovery_side: Literal["same", "opposite"] = "same"
+    reverse_risk_reward: Literal[1.5, 2.0, 2.5, 3.0] = 2.0
     recovery_ratio: float = Field(default=2.0, ge=1, le=10)
     recovery_mode: Literal["average_body", "price", "session_price"] = "average_body"
     recovery_price: float = Field(default=8.0, gt=0)
@@ -55,6 +57,9 @@ class LineConfig(BaseModel):
         if not isinstance(value, dict):
             return value
         config = dict(value)
+        legacy_mode = config.pop("execution_mode", None)
+        if legacy_mode == "reverse":
+            config.setdefault("recovery_side", "opposite")
         config.pop("min_stop_price", None)
         max_stop = config.get("max_stop_h1_atr")
         if isinstance(max_stop, (float, int)) and 1.0 < max_stop <= 1.2:
@@ -92,8 +97,12 @@ class LineConfig(BaseModel):
         return unique
 
     def validate_stop_limits(self) -> None:
-        if self.max_stop_h1_atr < self.min_stop_h1_atr:
+        if self.recovery_side == "same" and self.max_stop_h1_atr < self.min_stop_h1_atr:
             raise ValueError("Line Max SL is below Min SL")
+
+    @property
+    def uses_wave_target(self) -> bool:
+        return self.recovery_side == "same" and self.target_mode != "fixed_rr"
 
 
 class LineCreate(BaseModel):
@@ -138,7 +147,8 @@ def dt(value):
 
 def evaluate_line(line, candles, atr, h1_atr, now):
     cfg = LineConfig.model_validate(line["config"])
-    lookback_bars = STOP_LOOKBACK_BARS if cfg.stop_mode == "prior_m15_extreme" else 0
+    opposite = cfg.recovery_side == "opposite"
+    lookback_bars = STOP_LOOKBACK_BARS if not opposite and cfg.stop_mode == "prior_m15_extreme" else 0
     if len(candles) <= lookback_bars or not all(math.isfinite(x) and x > 0 for x in (atr, h1_atr)):
         return None
     candle = candles[-1]
@@ -153,6 +163,8 @@ def evaluate_line(line, candles, atr, h1_atr, now):
     if not candle["low"] <= line["price"] <= candle["high"]:
         return None
     sign = 1 if line["direction"] == "long" else -1
+    if opposite:
+        sign = -sign
     if sign * (candle["close"] - candle["open"]) <= 0 or sign * (candle["close"] - line["price"]) <= 0:
         return None
     up = close_extreme_recovery_metrics(candles, "long", cfg.body_period, cfg.recovery_ratio)
@@ -176,6 +188,22 @@ def evaluate_line(line, candles, atr, h1_atr, now):
         up_passed, down_passed = up.passed, down.passed
     if (up_passed and down_passed) or not (up_passed if sign == 1 else down_passed):
         return None
+    signal = {
+        "signal_time": candle["time"], "signal_close_time": closed.isoformat(),
+        "reference_price": candle["close"], "atr": atr, "h1_atr": h1_atr,
+        "recovery_long": up.ratio, "recovery_short": down.ratio,
+        "recovery_long_size": up.size, "recovery_short_size": down.size,
+        "recovery_average_body": up.average_body,
+        "recovery_mode": cfg.recovery_mode,
+        "recovery_session": recovery_session,
+        "recovery_price_threshold": recovery_price_threshold,
+    }
+    if opposite:
+        return {
+            **signal,
+            "recovery_side": "opposite", "recovery_direction": "long" if sign == 1 else "short",
+            "max_distance": h1_atr,
+        }
     anchor_candles = candles[-(lookback_bars + 1):-1] if lookback_bars else [candle]
     if sign == 1:
         anchor = min(anchor_candles, key=lambda item: item["low"])
@@ -185,17 +213,9 @@ def evaluate_line(line, candles, atr, h1_atr, now):
         anchor_price = anchor["high"]
     structural = anchor_price - sign * cfg.stop_buffer_atr * atr
     return {
-        "signal_time": candle["time"], "signal_close_time": closed.isoformat(),
-        "reference_price": candle["close"], "structural_stop": structural,
+        **signal, "structural_stop": structural,
         "stop_anchor": {"price": anchor_price, "time": anchor["time"], "lookback_bars": lookback_bars},
         "max_distance": cfg.max_stop_h1_atr * h1_atr,
-        "atr": atr, "h1_atr": h1_atr,
-        "recovery_long": up.ratio, "recovery_short": down.ratio,
-        "recovery_long_size": up.size, "recovery_short_size": down.size,
-        "recovery_average_body": up.average_body,
-        "recovery_mode": cfg.recovery_mode,
-        "recovery_session": recovery_session,
-        "recovery_price_threshold": recovery_price_threshold,
     }
 
 
@@ -279,11 +299,15 @@ def validate_line_market_stop(quote: float, stop: float, sign: int, max_distance
 
 def price_line(line, signal, broker_price, wave_metrics=None, *, stop_quote_offset=0.0, tick_size=0.0):
     cfg = LineConfig.model_validate(line["config"])
-    sign = 1 if line["direction"] == "long" else -1
-    structural = signal["structural_stop"]
     h1_atr = signal.get("h1_atr")
     if h1_atr is None or not math.isfinite(h1_atr) or h1_atr <= 0:
         raise ValueError("Line signal is missing a valid H1 ATR")
+    if cfg.recovery_side == "opposite":
+        if signal.get("recovery_side") != "opposite" or signal.get("recovery_direction") == line["direction"]:
+            raise ValueError("Opposite recovery requires a new M15 signal")
+        return _price_opposite_recovery_market(line, signal, cfg, broker_price, h1_atr, tick_size)
+    sign = 1 if line["direction"] == "long" else -1
+    structural = signal["structural_stop"]
     cap = cfg.max_stop_h1_atr * h1_atr
     min_distance = cfg.min_stop_h1_atr * h1_atr
     if cap < min_distance:
@@ -366,6 +390,36 @@ def price_line(line, signal, broker_price, wave_metrics=None, *, stop_quote_offs
                 "before": natural_distance, "after": distance,
                 "added_buffer": distance - natural_distance},
             "target_detail": target_detail, "line_config": cfg.model_dump(),
+            "partial_take_profit": {"enabled": cfg.partial_enabled,
+                "trigger_r": cfg.partial_trigger_r, "close_fraction": cfg.partial_fraction,
+                "move_stop_to": "breakeven", "breakeven_buffer": 0},
+        },
+    }
+
+
+def _price_opposite_recovery_market(line, signal, cfg, entry, h1_atr, tick_size):
+    direction = line["direction"]
+    sign = 1 if direction == "long" else -1
+    if not math.isfinite(entry) or entry <= 0:
+        raise ValueError("Line is missing a valid Market quote")
+    # Round toward the entry so the stop stays within the H1 ATR risk cap.
+    stop = _round_to_tick(entry - sign * h1_atr, tick_size, up=sign > 0)
+    validate_line_market_stop(entry, stop, sign, h1_atr, 0)
+    distance = sign * (entry - stop)
+    target = _round_to_tick(entry + sign * distance * cfg.reverse_risk_reward, tick_size, up=sign > 0)
+    if min(stop, target) <= 0:
+        raise ValueError("Line has a non-positive SL or TP")
+    expiry = min(dt(line["expires_at"]), dt(signal["signal_close_time"]) + timedelta(minutes=15))
+    return {
+        "entry": entry, "stop_loss": stop, "take_profit": [target],
+        "risk_reward": sign * (target - entry) / distance, "expires_at": expiry.isoformat(),
+        "metadata": {
+            "order_type": "market", "entry_model": "line_reaction_opposite_recovery_market",
+            "line_id": line["id"], "line_price": line["price"],
+            "line_signal": signal, "line_config": cfg.model_dump(),
+            "recovery_direction": signal["recovery_direction"], "execution_direction": direction,
+            "stop_source": "fixed_h1_atr", "stop_distance_floor": {"minimum": 0},
+            "target_detail": {"mode": "fixed_rr"},
             "partial_take_profit": {"enabled": cfg.partial_enabled,
                 "trigger_r": cfg.partial_trigger_r, "close_fraction": cfg.partial_fraction,
                 "move_stop_to": "breakeven", "breakeven_buffer": 0},

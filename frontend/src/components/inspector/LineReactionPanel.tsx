@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Pencil, Save, ShieldCheck, Trash2, X } from "lucide-react";
 import { useLineReactionStore, type LineConfig as Config, type LinePlan as Plan } from "../../store/lineReactionStore";
-import { LineReactionSettings, sessionRecoveryDefaults } from "./LineReactionSettings";
+import { LineReactionSettings, RecoveryDirectionSwitch, sessionRecoveryDefaults } from "./LineReactionSettings";
 import { useChartStore } from "../../store/chartStore";
 import {
   armLineReaction, cancelLineReaction, createLineReaction, fetchLineAccounts,
@@ -165,8 +165,9 @@ export function LineReactionPanel({ symbol, showToast }: {
             <span className="flex items-center gap-2"><strong className={`font-mono text-sm tabular-nums ${isLong ? "text-emerald-200" : "text-rose-200"}`}>{plan.price.toFixed(2)}</strong><span className={`rounded border px-1.5 py-0.5 text-[9px] font-semibold uppercase ${statusBadgeClass(plan.status)}`}>{plan.status}</span></span>
             <span className="flex flex-wrap gap-x-2 text-[10px] text-slate-400">
               <span>Rec {plan.config.recovery_mode === "session_price" ? "theo phiên" : plan.config.recovery_mode === "price" ? `${plan.config.recovery_price ?? 8} giá` : `${plan.config.recovery_ratio}×`}</span>
-              <span>Dis {plan.config.limit_offset}</span>
-              <span>TP {plan.config.risk_reward}R{plan.config.target_mode === "wave_safe" ? " · Wave Safe" : plan.config.target_mode === "wave_base" ? " · Wave Base" : ""}</span>
+              {plan.config.recovery_side === "opposite"
+                ? <span>{isLong ? "Recovery Short → BUY" : "Recovery Long → SELL"} Market · TP {plan.config.reverse_risk_reward ?? 2}R</span>
+                : <><span>Dis {plan.config.limit_offset}</span><span>TP {plan.config.risk_reward}R{plan.config.target_mode === "wave_safe" ? " · Wave Safe" : plan.config.target_mode === "wave_base" ? " · Wave Base" : ""}</span></>}
               <span className="whitespace-nowrap text-slate-500">còn {hoursLabel(plan.expires_at)}</span>
             </span>
           </span>
@@ -180,7 +181,7 @@ export function LineReactionPanel({ symbol, showToast }: {
         <strong className="text-xs uppercase tracking-wider text-cyan-200">Line detail</strong>
         <button aria-label="Đóng Line detail" title="Đóng" type="button" className="rounded p-1 text-slate-400 hover:bg-white/5 hover:text-slate-100" onClick={() => useLineReactionStore.getState().select(null)}><X size={17} /></button>
       </div>
-      <div className={`mb-3 rounded-lg border p-3 ${selected.direction === "long" ? "border-emerald-400/30 bg-emerald-400/10" : "border-rose-400/30 bg-rose-400/10"}`}>
+      <section aria-label="Giá Line" className={`mb-3 rounded-lg border p-3 ${selected.direction === "long" ? "border-emerald-400/30 bg-emerald-400/10" : "border-rose-400/30 bg-rose-400/10"}`}>
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0"><p className="text-[10px] uppercase tracking-widest text-slate-400">Giá Line</p>
             {priceEdit !== null ? <form className="flex items-center gap-1" onSubmit={event => {
@@ -201,7 +202,8 @@ export function LineReactionPanel({ symbol, showToast }: {
           </div>
           <span className={`rounded-full px-3 py-1 text-xs font-bold ${selected.direction === "long" ? "bg-emerald-400/15 text-emerald-200" : "bg-rose-400/15 text-rose-200"}`}>{selected.direction === "long" ? "↑ LONG" : "↓ SHORT"}</span>
         </div>
-      </div>
+        {["draft", "armed"].includes(selected.status) && <RecoveryDirectionSwitch direction={selected.direction} config={config} setConfig={setConfig} disabled={busy} />}
+      </section>
       {["draft", "armed"].includes(selected.status) ? <form className="grid gap-3" onSubmit={event => {
         event.preventDefault();
         void act(
@@ -228,7 +230,7 @@ export function LineReactionPanel({ symbol, showToast }: {
           <p className="mt-1 text-[10px] text-slate-500">{new Date(selected.expires_at).toLocaleString()}</p>
         </div>
         <LineReactionSettings config={config} setConfig={setConfig} sessions={sessions} showToast={showToast} />
-        <p className="text-[11px] text-slate-400">Risk theo cấu hình từng tài khoản. Một lệnh đồng thời/account. Wave thiếu dữ liệu hoặc dưới 2R sẽ không vào lệnh.</p>
+        <p className="text-[11px] text-slate-400">Risk theo cấu hình từng tài khoản. Một lệnh đồng thời/account.{config.recovery_side !== "opposite" && " Wave thiếu dữ liệu hoặc dưới 2R sẽ không vào lệnh."}</p>
         <div className="grid grid-cols-3 gap-2">
           <button disabled={busy || selectedAccounts.length === 0} className="flex items-center justify-center gap-1 rounded bg-cyan-700 p-2 text-xs disabled:opacity-40"><Save size={14} /> Save</button>
           <button type="button" disabled={busy || selected.status === "armed" || selectedDirty} title={selected.status === "armed" ? "Setup đã Armed; bạn vẫn có thể chỉnh và Save" : "Lưu thay đổi Draft trước khi Arm"} className="flex items-center justify-center gap-1 rounded bg-emerald-700/80 p-2 text-xs disabled:opacity-40" onClick={() => void act(() => armLineReaction(selected.id), { successMessage: "Đã Arm Line Reaction.", errorPrefix: "Không thể Arm Line" })}><ShieldCheck size={14} /> {selected.status === "armed" ? "Armed" : "Arm"}</button>
@@ -241,7 +243,9 @@ export function LineReactionPanel({ symbol, showToast }: {
         <div className="grid gap-1 rounded-md border border-ink-700 bg-ink-950/60 p-2">
           {planAccounts(selected).map(label => <div key={label} className="flex items-center justify-between gap-2"><span className="min-w-0 truncate text-slate-400">{label}</span><strong className="uppercase text-[10px]">{selected.account_statuses?.[label] ?? selected.status}</strong></div>)}
         </div>
-        <div className="text-slate-500">{selected.config.target_mode} · {selected.config.risk_reward}R · trả {selected.config.limit_offset} · còn {hoursLabel(selected.expires_at)}</div>
+        <div className="text-slate-500">{selected.config.recovery_side === "opposite"
+          ? `${selected.direction === "long" ? "Recovery Short → BUY" : "Recovery Long → SELL"} Market · SL 1 ATR H1 · ${selected.config.reverse_risk_reward ?? 2}R`
+          : `${selected.config.target_mode} · trả ${selected.config.limit_offset} · ${selected.config.risk_reward}R`} · còn {hoursLabel(selected.expires_at)}</div>
         {selected.last_error && <p className="text-amber-300">{selected.last_error}</p>}
         {canCancelSelected ? <button type="button" disabled={busy} className="justify-self-start text-rose-300 disabled:opacity-40" onClick={() => void act(() => cancelLineReaction(selected.id), { clearSelection: true, successMessage: "Đã hủy setup/pending còn lại.", errorPrefix: "Không thể hủy setup" })}>Hủy setup/pending còn lại</button> : null}
       </div>}

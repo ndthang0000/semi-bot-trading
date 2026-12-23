@@ -3498,11 +3498,12 @@ def build_execution_pricing_plan(
         from .line_reaction import price_line
         from .line_reaction_worker import line_broker_tick_size
         meta = candidate["metadata"]
+        signal = meta["line_signal"]
         line = {"id": candidate["id"], "price": meta["line_price"],
                 "direction": direction, "config": meta["line_config"], "expires_at": candidate["expires_at"]}
-        stop_quote_offset = client.get_current_spread(broker_symbol) if side == "sell" else 0.0
+        stop_quote_offset = client.get_current_spread(broker_symbol) if side == "sell" and signal.get("recovery_side") != "opposite" else 0.0
         levels = price_line(
-            line, meta["line_signal"], current_price, meta["line_signal"].get("wave_metrics"),
+            line, signal, current_price, signal.get("wave_metrics"),
             stop_quote_offset=stop_quote_offset,
             tick_size=line_broker_tick_size(client, broker_symbol),
         )
@@ -3897,7 +3898,8 @@ def execute_candidate(
             )
         line_signal = candidate_metadata.get("line_signal")
         if isinstance(line_signal, dict) and line_signal.get("recovery_price_threshold") is not None:
-            recovery_key = "recovery_long_size" if direction == "long" else "recovery_short_size"
+            recovery_direction = line_signal.get("recovery_direction", direction)
+            recovery_key = "recovery_long_size" if recovery_direction == "long" else "recovery_short_size"
             recovery_session = str(line_signal.get("recovery_session") or "")
             session_suffix = f" · {session_label(recovery_session)}" if recovery_session else ""
             alert_reasons.insert(

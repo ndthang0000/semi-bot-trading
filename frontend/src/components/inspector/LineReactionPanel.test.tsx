@@ -48,7 +48,7 @@ it("saving a drawn line creates an inert draft and requires a separate arm actio
     account_labels:["Fund", "Personal"], price:3000, visual_end:"2026-09-06T12:00:00Z",
     client_request_id:"request-1234",
     config:{recovery_mode:"session_price", recovery_price:8, recovery_ratio:2, max_stop_h1_atr:1,
-      recovery_price_by_session:{asian:8, london:7, london_ny:12, new_york:10},
+      recovery_price_by_session:{asian:9, london:8, london_ny:12, new_york:10},
       partial_enabled:false, limit_offset:0, limit_ttl_minutes:60, stop_mode:"prior_m15_extreme",
       trade_sessions:["asian", "london", "london_ny", "new_york"]},
   });
@@ -67,6 +67,19 @@ it("saving a drawn line creates an inert draft and requires a separate arm actio
   const patchCall = vi.mocked(authFetch).mock.calls.find(([, options]) => options?.method === "PATCH");
   expect(JSON.parse(String(patchCall?.[1]?.body)).config.stop_mode).toBe("trigger_wick");
   expect(stopMode?.checked).toBe(false);
+
+  const priceBox = container.querySelector('section[aria-label="Giá Line"]');
+  const recoveryOptions = Array.from(priceBox?.querySelectorAll<HTMLInputElement>('input[type="radio"]') ?? []);
+  expect(recoveryOptions.map(option => option.labels?.[0]?.textContent)).toEqual(["Recovery Long", "Recovery Short"]);
+  const [recoveryLong, recoveryShort] = recoveryOptions;
+  expect(recoveryLong.checked).toBe(true);
+  await act(async () => recoveryShort.click());
+  expect(recoveryShort.checked).toBe(true);
+  expect(container.textContent).toContain("BUY Market");
+  await act(async () => save?.click());
+  const lastPatch = vi.mocked(authFetch).mock.calls.filter(([, options]) => options?.method === "PATCH").at(-1);
+  expect(JSON.parse(String(lastPatch?.[1]?.body)).config.recovery_side).toBe("opposite");
+  expect(useLineReactionStore.getState().plans[0]?.direction).toBe("long");
 });
 
 it("sorts line cards from highest to lowest price and distinguishes Draft from Armed", async () => {

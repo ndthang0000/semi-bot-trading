@@ -80,7 +80,7 @@ keeps the sliding Average body/Price switch and provides Fixed/By session choice
 inside Price. Both price modes hide the baseline-period input while preserving its
 value for switching back. Fixed Price requires close-low (long) or high-close
 (short) >= recovery_price, default 8 price units, UI step 0.5. Session Price resolves
-the threshold from the signal M15 candle open time: Asian 8, London 7, London-NY 12
+the threshold from the signal M15 candle open time: Asian 9, London 8, London-NY 12
 and New York 10. The resolved session and threshold are frozen in signal_json so a
 later session transition cannot reinterpret an executing or pending setup. Both directions
 meeting the threshold rejects the candle, including equality. Body baseline
@@ -88,6 +88,17 @@ is informational only in either Price mode; ATR and other trigger guards still a
 Price modes use only manual Dis: zero means market, positive means limit.
 Automatic recovery-ratio discounting is disabled in these modes. Existing Lines
 without these fields retain average_body behavior.
+
+The Line type determines the order side. A Buy Line always submits BUY and
+defaults to waiting for Recovery Long. A Sell Line always submits SELL and
+defaults to waiting for Recovery Short. Selecting the other input means a Buy
+Line waits for Recovery Short before submitting BUY Market, and a Sell Line
+waits for Recovery Long before submitting SELL Market. The worker freezes the recovery direction and the
+latest H1 ATR(14) available at signal close. The stop is one H1 ATR from the
+Market entry quote, rounded toward the entry to respect the ATR cap. The
+target defaults to 2R and uses the rounded stop distance. Opposite recovery
+has its own R:R setting and uses a fixed R target. The journal shows both
+the recovery direction and the executed side.
 
 M15 closed candles only. Candle close > armed_at; the candle forming when the
 Line is armed may qualify, but only after it closes. Candles closed before or

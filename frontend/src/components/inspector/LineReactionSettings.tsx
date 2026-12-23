@@ -1,10 +1,10 @@
-import type { Dispatch, SetStateAction } from "react";
+import { useId, type Dispatch, type SetStateAction } from "react";
 import type { LineSession } from "../../api/lineReaction";
 import type { LineConfig as Config } from "../../store/lineReactionStore";
 
 export const sessionRecoveryDefaults: Record<string, number> = {
-  asian: 8,
-  london: 7,
+  asian: 9,
+  london: 8,
   london_ny: 12,
   new_york: 10,
 };
@@ -21,6 +21,36 @@ const numberFields: Record<"recovery_ratio" | "body_period" | "stop_buffer_atr" 
   partial_fraction: { step: "0.05", min: 0, max: 0.5 },
 };
 
+export function RecoveryDirectionSwitch({ config, setConfig, direction, disabled }: {
+  config: Config;
+  setConfig: Dispatch<SetStateAction<Config>>;
+  direction: string;
+  disabled?: boolean;
+}) {
+  const groupName = useId();
+  const opposite = config.recovery_side === "opposite";
+  const isBuy = direction === "long";
+  const waitsForLong = isBuy !== opposite;
+
+  return <fieldset disabled={disabled} className="mt-3 min-w-0 disabled:opacity-60">
+    <legend className="mb-1.5 text-xs font-medium text-slate-300">Recovery M15 cần chờ</legend>
+    <div className="grid grid-cols-2 gap-1 rounded-md border border-ink-700 bg-ink-950 p-1">
+      {([
+        { label: "Recovery Long", isLong: true, colors: "peer-checked:border-emerald-400/50 peer-checked:bg-emerald-400/20 peer-checked:text-emerald-200" },
+        { label: "Recovery Short", isLong: false, colors: "peer-checked:border-rose-400/50 peer-checked:bg-rose-400/20 peer-checked:text-rose-200" },
+      ]).map(({ label, isLong, colors }) => <label key={label}>
+        <input type="radio" name={groupName} className="peer sr-only" checked={waitsForLong === isLong}
+          onChange={() => setConfig(current => ({ ...current, recovery_side: isBuy === isLong ? "same" : "opposite" }))} />
+        <span className={`flex min-h-9 cursor-pointer items-center justify-center rounded border border-transparent px-1 text-center text-xs font-semibold text-slate-400 hover:bg-white/5 peer-focus-visible:ring-2 peer-focus-visible:ring-inset peer-focus-visible:ring-cyan-300 peer-disabled:cursor-default ${colors}`}>{label}</span>
+      </label>)}
+    </div>
+    <p className="mt-2 text-xs text-slate-300">
+      Lệnh sẽ đặt <strong>{isBuy ? "BUY" : "SELL"}{opposite ? " Market" : ""}</strong>
+      {opposite && <> · SL 1 ATR H1 · TP {config.reverse_risk_reward ?? 2}R</>}
+    </p>
+  </fieldset>;
+}
+
 export function LineReactionSettings({ config, setConfig, sessions, showToast, practice = false }: {
   config: Config;
   setConfig: Dispatch<SetStateAction<Config>>;
@@ -28,6 +58,7 @@ export function LineReactionSettings({ config, setConfig, sessions, showToast, p
   showToast: (kind: "success" | "error", text: string) => void;
   practice?: boolean;
 }) {
+  const opposite = config.recovery_side === "opposite";
   const field = (key: keyof typeof numberFields, label: string) => {
     const limits = key === "max_stop_h1_atr"
       ? { ...numberFields[key], min: Math.max(numberFields[key].min, config.min_stop_h1_atr ?? 0.618) }
@@ -111,6 +142,7 @@ export function LineReactionSettings({ config, setConfig, sessions, showToast, p
             <div className="col-span-2 flex items-center justify-between rounded bg-rose-400/5 px-2 py-1.5 text-[11px]"><span className="text-slate-400">Off-hours</span><strong className="text-rose-300">Tắt · không trade</strong></div>
           </div> : config.recovery_mode === "price" ? <label className="grid gap-1 text-xs">Recovery (giá)<input type="number" required min="0.5" max="50" step="0.5" className="rounded bg-ink-950 p-2" value={config.recovery_price ?? 8} onChange={event => setConfig({ ...config, recovery_price: Number(event.target.value) })} /></label> : field("recovery_ratio", "Recovery / body")}
           {config.recovery_mode === "average_body" ? field("body_period", "Số nến baseline") : config.recovery_mode === "price" ? <div aria-hidden="true" /> : null}
+          {!opposite && <>
           <label className="col-span-2 flex min-h-11 cursor-pointer items-center gap-2 rounded border border-ink-700 bg-ink-950 px-2 py-1.5 text-xs text-slate-200 hover:bg-ink-900">
             <input type="checkbox" checked={config.stop_mode !== "trigger_wick"}
               className="accent-cyan-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
@@ -128,13 +160,16 @@ export function LineReactionSettings({ config, setConfig, sessions, showToast, p
           <p className="col-span-2 text-[10px] text-slate-400">Min SL · {config.min_stop_h1_atr ?? 0.618} × ATR H1</p>
           {field("limit_offset", "Trả giá từ close")}
           {field("limit_ttl_minutes", "Limit TTL (phút)")}
+          </>}
         </div>
-        <p className="text-[10px] text-slate-500">{config.recovery_mode !== "average_body" ? "Price: Dis = 0 ưu tiên Market; Dis > 0 đặt Limit." : "Average body: từ 3x recovery, bot tự tính mức trả giá. Dis là mức tối thiểu."} Nếu khoảng SL vượt Max SL, bot chờ giá hồi bằng Limit.</p>
-        <label className="grid gap-1 text-xs">TP tối đa<select className="bg-ink-950 p-2" value={config.risk_reward} onChange={event => setConfig({ ...config, risk_reward: Number(event.target.value) })}>
+        {!opposite && <p className="text-[10px] text-slate-500">{config.recovery_mode !== "average_body" ? "Price: Dis = 0 ưu tiên Market; Dis > 0 đặt Limit." : "Average body: từ 3x recovery, bot tự tính mức trả giá. Dis là mức tối thiểu."} Nếu khoảng SL vượt Max SL, bot chờ giá hồi bằng Limit.</p>}
+        <label className="grid gap-1 text-xs">{opposite ? "TP theo R" : "TP tối đa"}<select className="bg-ink-950 p-2"
+          value={opposite ? config.reverse_risk_reward ?? 2 : config.risk_reward}
+          onChange={event => setConfig({ ...config, [opposite ? "reverse_risk_reward" : "risk_reward"]: Number(event.target.value) })}>
           <option value="1.5">1,5R</option><option value="2">2R</option><option value="2.5">2,5R</option><option value="3">3R</option></select></label>
         {!practice && <>
-        <label className="grid gap-1 text-xs">Cách chọn TP<select className="bg-ink-950 p-2" value={config.target_mode} onChange={event => setConfig({ ...config, target_mode: event.target.value })}>
-          <option value="fixed_rr">Fixed RR</option><option value="wave_safe">Wave Safe</option><option value="wave_base">Wave Base</option></select></label>
+        {!opposite && <label className="grid gap-1 text-xs">Cách chọn TP<select className="bg-ink-950 p-2" value={config.target_mode} onChange={event => setConfig({ ...config, target_mode: event.target.value })}>
+          <option value="fixed_rr">Fixed RR</option><option value="wave_safe">Wave Safe</option><option value="wave_base">Wave Base</option></select></label>}
         <label className="text-xs"><input type="checkbox" checked={config.partial_enabled} onChange={event => setConfig({ ...config, partial_enabled: event.target.checked })} /> Quản lý tại R + BE</label>
         {config.partial_enabled && <div className="grid gap-1.5"><div className="grid grid-cols-2 gap-2">{field("partial_trigger_r", "Trigger R")}{field("partial_fraction", "Tỷ lệ chốt (0–0,5)")}</div><p className="text-[10px] text-slate-500">Đặt tỷ lệ chốt = 0 để chỉ dời SL về hòa vốn.</p></div>}
         </>}

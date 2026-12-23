@@ -3,7 +3,7 @@ import type { ManualReplayAction } from "../api/manualReplay";
 import type { LineSession } from "../api/lineReaction";
 import type { LineConfig } from "../store/lineReactionStore";
 import type { ReplayLine } from "../types";
-import { LineReactionSettings } from "./inspector/LineReactionSettings";
+import { LineReactionSettings, RecoveryDirectionSwitch } from "./inspector/LineReactionSettings";
 
 type Props = {
   line: ReplayLine;
@@ -32,12 +32,13 @@ export function PracticeLineEditor({ line, initialConfig, sessions, disabled, ac
       <div className="flex items-center justify-between text-xs">
         <strong>{line.direction.toUpperCase()} · {line.price.toFixed(2)}</strong><span>{line.state}</span>
       </div>
-      <div className="grid gap-2">
+      <div className="rounded-md border border-ink-700 p-2">
         <label className="grid gap-1 text-xs">Giá Line<input type="number" step="any" min="0.001" required
           className="rounded bg-ink-950 p-2" value={price} onChange={(event) => setPrice(event.target.value)} /></label>
-        <label className="grid gap-1 text-xs">Hết hạn (UTC)<input type="datetime-local" step="1" required
-          className="min-w-0 rounded bg-ink-950 p-2" value={expiry} onChange={(event) => setExpiry(event.target.value)} /></label>
+        <RecoveryDirectionSwitch direction={line.direction} config={config} setConfig={setConfig} />
       </div>
+      <label className="grid gap-1 text-xs">Hết hạn (UTC)<input type="datetime-local" step="1" required
+        className="min-w-0 rounded bg-ink-950 p-2" value={expiry} onChange={(event) => setExpiry(event.target.value)} /></label>
       <LineReactionSettings config={config} setConfig={setConfig} sessions={sessions} practice
         showToast={(_, message) => setError(message)} />
       <label className="grid gap-1 text-xs">Lý do (tuỳ chọn)<input className="rounded bg-ink-950 p-2"

@@ -44,7 +44,7 @@ Record the recommendation and its evidence in `existing_lines`. Use null for unu
 
 ## Set the proposal parameters
 
-- Start with the trader profile. For Session Price, standard XAUUSD recovery by session is Asian 8, London 7, London–NY 12, New York 10. Use null `recovery_price_by_session` for those defaults or provide all four explicit values. For `price` set `recovery_price`. For `average_body` specify `recovery_ratio` and `body_period`. Use null in fields that do not apply.
+- Start with the trader profile. For Session Price, standard XAUUSD recovery by session is Asian 9, London 8, London–NY 12, New York 10. Use null `recovery_price_by_session` for those defaults or provide all four explicit values. For `price` set `recovery_price`. For `average_body` specify `recovery_ratio` and `body_period`. Use null in fields that do not apply.
 - `limit_offset` is a price discount from the actual trigger close. Positive buys below the close or sells above it. In price modes, zero allows market entry. The worker can calculate an automatic discount in average-body mode. Explain any positive offset using observed structure.
 - The worker starts from the selected M15 stop anchor and adds an outward buffer of `stop_buffer_atr × M15 ATR`. Use `0.1` for the buffer, `0.618` for `min_stop_h1_atr` and `1.0` for `max_stop_h1_atr` unless the trader profile says otherwise. The worker prices a retracement Limit if the structural stop exceeds the cap. Report reference levels without constructing hypothetical trigger OHLC or executable SL/TP prices.
 - For `fixed_rr`, choose 1.5, 2, 2.5 or 3. Use `wave_safe` or `wave_base` only with supporting wave evidence. Explain material changes from the trader profile.

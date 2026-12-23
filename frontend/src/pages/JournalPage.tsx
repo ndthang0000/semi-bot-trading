@@ -286,6 +286,9 @@ function DetailPanel({ trade, group, reviewTargetId, onClose, onSaved }: {
           ["Status", tradeLifecycleLabel(lifecycleStatus)],
           ...(trade.manual_ai_expires_at ? [["Limit expires", fmt(trade.manual_ai_expires_at)] as [string, string]] : []),
           ["Direction", trade.direction ?? trade.side],
+          ...(metaVal(trade.metadata, "recovery_direction") !== "-" ? [[
+            "Line Reaction", `Recovery ${metaVal(trade.metadata, "recovery_direction").toUpperCase()} → ${metaVal(trade.metadata, "execution_direction") === "long" ? "BUY" : "SELL"} Market`,
+          ] as [string, string]] : []),
           ["Entry", entry?.toFixed(2) ?? "-"],
           ...(!trade.opened_at ? [["Placed", fmt(trade.created_at ?? null)] as [string, string]] : []),
           ["Volume", `${trade.quantity.toLocaleString("en", { maximumFractionDigits: 4 })} lot`],

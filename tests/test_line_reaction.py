@@ -23,6 +23,32 @@ class TestLineReaction(unittest.TestCase):
     def signal(self):
         return evaluate_line(self.line,self.candles,2,5,self.now)
 
+    def test_opposite_recovery_preserves_line_side_and_uses_h1_atr(self):
+        self.line["config"].update(recovery_side="opposite", limit_offset=4, target_mode="wave_safe", risk_reward=3)
+        for recovery, entry, line_direction, expected_stop, expected_target in (
+            ("long", 103, "short", 108, 93),
+            ("short", 97, "long", 92, 107),
+        ):
+            with self.subTest(recovery=recovery):
+                self.line["direction"] = line_direction
+                self.candles[-1].update(
+                    high=103.5 if recovery == "long" else 101,
+                    low=99 if recovery == "long" else 96.5, close=entry,
+                )
+                signal = self.signal()
+                self.assertIsNotNone(signal)
+                self.assertEqual(recovery, signal["recovery_direction"])
+                levels = price_line(self.line, signal, entry, stop_quote_offset=0.4, tick_size=0.01)
+                self.assertEqual(line_direction, levels["metadata"]["execution_direction"])
+                self.assertEqual("market", levels["metadata"]["order_type"])
+                self.assertEqual(expected_stop, levels["stop_loss"])
+                self.assertEqual([expected_target], levels["take_profit"])
+                self.assertEqual(2, levels["risk_reward"])
+                self.assertIsNone(evaluate_line(self.line, self.candles, 2, 0, self.now))
+                self.assertIsNone(evaluate_line(
+                    {**self.line, "direction": recovery}, self.candles, 2, 5, self.now,
+                ))
+
     def test_price_recovery_threshold_and_manual_only_discount(self):
         # Backend fallback stays legacy-safe; the UI sends Price explicitly for new Lines.
         self.assertEqual("average_body", LineConfig().recovery_mode)
@@ -100,8 +126,8 @@ class TestLineReaction(unittest.TestCase):
 
     def test_session_price_uses_candle_session_and_snapshots_threshold(self):
         thresholds = {
-            "2026-09-06T03:00:00+00:00": ("asian", 8),
-            "2026-09-06T08:00:00+00:00": ("london", 7),
+            "2026-09-06T03:00:00+00:00": ("asian", 9),
+            "2026-09-06T08:00:00+00:00": ("london", 8),
             "2026-09-06T12:00:00+00:00": ("london_ny", 12),
             "2026-09-06T18:00:00+00:00": ("new_york", 10),
         }
@@ -393,7 +419,7 @@ class TestLineReaction(unittest.TestCase):
         self.assertEqual(0, LineConfig(partial_fraction=0).partial_fraction)
         self.assertEqual(["asian", "london", "london_ny", "new_york"], LineConfig().trade_sessions)
         self.assertEqual(
-            {"asian": 8, "london": 7, "london_ny": 12, "new_york": 10},
+            {"asian": 9, "london": 8, "london_ny": 12, "new_york": 10},
             LineConfig().recovery_price_by_session,
         )
         self.assertEqual(["london", "new_york"], LineConfig(trade_sessions=["london", "new_york", "london"]).trade_sessions)
@@ -654,6 +680,42 @@ class TestLineIntegration(unittest.TestCase):
         ) as execute:
             process_line_reactions(self.conn, self.config, env, _fake_client(current_price=3000), "XAUUSD", now)
         self.assertEqual(1, execute.call_args.kwargs["risk_pct_override"])
+
+    def test_worker_sends_opposite_recovery_market_once_using_line_side(self):
+        from semi_bot_trading.line_reaction_worker import process_line_reactions
+        from tests.test_live_worker import _fake_client, _fake_risk_manager, _make_env
+
+        for recovery, direction, side, entry, stop, target in (
+            ("long", "short", "sell", 3000, 3010, 2980),
+            ("short", "long", "buy", 3001, 2991, 3021),
+        ):
+            with self.subTest(recovery=recovery):
+                for table in ("trade_orders", "execution_requests", "trade_ideas", "line_reaction_plans"):
+                    self.conn.execute(f"DELETE FROM {table}")
+                now = self._seed_triggered()
+                signal = json.loads(self.conn.execute("SELECT signal_json FROM line_reaction_plans").fetchone()[0])
+                signal.pop("structural_stop")
+                signal.update(recovery_side="opposite", recovery_direction=recovery)
+                cfg = LineConfig(recovery_side="opposite", trade_sessions=list(SESSION_NAMES))
+                self.conn.execute("UPDATE line_reaction_plans SET direction=?,config_json=?,signal_json=?",
+                                  (direction, cfg.model_dump_json(), json.dumps(signal)))
+                self.conn.commit()
+                broker = _fake_client(current_price=entry)
+                broker.current_price_for_side.side_effect = lambda _, order_side: 3000 if order_side == "sell" else 3001
+                with patch("semi_bot_trading.live_worker.build_risk_manager", return_value=_fake_risk_manager()), patch(
+                    "semi_bot_trading.live_worker.is_weekend_no_new_trade_window", return_value=False
+                ), patch("semi_bot_trading.live_worker.is_overnight_no_new_trade_window", return_value=False):
+                    for _ in range(2):
+                        process_line_reactions(self.conn, self.config, _make_env(), broker, "XAUUSDm", now)
+                broker.place_market_order.assert_called_once()
+                broker.place_limit_order.assert_not_called()
+                request = broker.place_market_order.call_args.args[0]
+                self.assertEqual(side, request.side)
+                self.assertEqual(entry, request.approved_market_quote)
+                self.assertEqual((stop, target), (request.stop_loss, request.take_profit))
+                order = self.conn.execute("SELECT * FROM trade_orders").fetchone()
+                self.assertEqual(side, order["side"])
+                self.assertEqual(recovery, json.loads(order["metadata_json"])["candidate_metadata"]["recovery_direction"])
 
     def test_signal_claim_changes_only_its_account_and_allows_the_other_worker_to_claim(self):
         from semi_bot_trading.line_reaction_worker import _claim_line_signal

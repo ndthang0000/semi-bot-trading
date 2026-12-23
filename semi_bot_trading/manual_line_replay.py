@@ -63,7 +63,7 @@ class ChangeReplay(BaseModel):
             raise ValueError("Set the Line price, configuration and expiry")
         if self.config is not None:
             self.config.validate_stop_limits()
-        if self.config is not None and (self.config.target_mode != "fixed_rr" or self.config.partial_enabled):
+        if self.config is not None and (self.config.uses_wave_target or self.config.partial_enabled):
             raise ValueError("Practice uses Fixed RR and has partial/BE disabled")
         return self
 
@@ -96,7 +96,7 @@ def load_manual_profile(path, app_config):
     line_config = LineConfig.model_validate({
         "recovery_mode": "session_price", "risk_reward": 2.5, **data.get("line", {}),
     })
-    if line_config.target_mode != "fixed_rr" or line_config.partial_enabled:
+    if line_config.uses_wave_target or line_config.partial_enabled:
         raise ValueError("Manual Replay requires fixed RR with partial/BE disabled")
     line_config.validate_stop_limits()
     swing = SwingLineSettings.model_validate(data.get("swing", {}))
