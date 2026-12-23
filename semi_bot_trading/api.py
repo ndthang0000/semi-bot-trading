@@ -3488,7 +3488,6 @@ def create_app(config_path: Path | str = DEFAULT_CONFIG_PATH, env_path: Path | s
     # ------------------------------------------------------------------
     _frontend_dist = Path(__file__).parent.parent / "frontend" / "dist"
     if _frontend_dist.exists():
-        from fastapi.responses import FileResponse
         from fastapi.staticfiles import StaticFiles
 
         _assets_dir = _frontend_dist / "assets"
