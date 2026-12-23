@@ -39,7 +39,7 @@ const TRADE_FILTER_STORAGE_KEY = "semi-bot-trade-history-filters";
 
 export function Inspector({ accountLabels = [], payload, onZoneUpdated, analystPanel }: InspectorProps) {
   const selected = useChartStore((state) => state.selected);
-  const activeTab = useChartStore((state) => state.inspectorTab);
+  const requestedTab = useChartStore((state) => state.inspectorTab);
   const setActiveTab = useChartStore((state) => state.setInspectorTab);
   const setSelected = useChartStore((state) => state.setSelected);
   const focusZone = useChartStore((state) => state.focusZone);
@@ -68,6 +68,8 @@ export function Inspector({ accountLabels = [], payload, onZoneUpdated, analystP
       : []),
   ];
   const activeSetupCount = setupCandidates.filter((candidate) => candidate.status !== "expired").length;
+  const hasActiveSetups = activeSetupCount > 0;
+  const activeTab = requestedTab === "setups" && !hasActiveSetups ? "zones" : requestedTab;
   const layerFilteredZones = showZones
     ? zones.filter(
         (zone) =>
@@ -86,6 +88,10 @@ export function Inspector({ accountLabels = [], payload, onZoneUpdated, analystP
   useEffect(() => {
     if (selected?.kind === "zone") setActiveTab("zones");
   }, [selected?.kind, setActiveTab]);
+
+  useEffect(() => {
+    if (payload && requestedTab !== activeTab) setActiveTab(activeTab);
+  }, [payload, requestedTab, activeTab, setActiveTab]);
 
   useEffect(() => {
     if (selected) useLineReactionStore.getState().select(null);
@@ -112,7 +118,7 @@ export function Inspector({ accountLabels = [], payload, onZoneUpdated, analystP
     <aside className="relative grid h-full min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)] overflow-hidden bg-ink-900 lg:border-l lg:border-ink-700">
       {toast ? <Toast toast={toast} onClose={() => setToast(null)} /> : null}
       <div className="border-b border-ink-700 p-3">
-        <div className="inspector-tabs grid grid-cols-4 gap-1 rounded-lg border border-ink-700 bg-ink-950 p-1">
+        <div className={`inspector-tabs grid gap-1 rounded-lg border border-ink-700 bg-ink-950 p-1 ${hasActiveSetups ? "grid-cols-4" : "grid-cols-3"}`}>
           <button
             className={`inline-flex h-9 items-center justify-center gap-2 rounded-md text-sm font-semibold transition ${
               activeTab === "zones" ? "bg-cyan-400/15 text-cyan-100" : "text-slate-400 hover:bg-ink-800 hover:text-slate-100"
@@ -124,7 +130,7 @@ export function Inspector({ accountLabels = [], payload, onZoneUpdated, analystP
             Zones
             <span className="rounded bg-ink-900 px-1.5 py-0.5 text-[10px] text-slate-400">{visibleZones.length + activeLineCount}</span>
           </button>
-          <button
+          {hasActiveSetups && <button
             className={`inline-flex h-9 items-center justify-center gap-2 rounded-md text-sm font-semibold transition ${
               activeTab === "setups" ? "bg-cyan-400/15 text-cyan-100" : "text-slate-400 hover:bg-ink-800 hover:text-slate-100"
             }`}
@@ -134,7 +140,7 @@ export function Inspector({ accountLabels = [], payload, onZoneUpdated, analystP
             <Target size={16} />
             Setups
             <span className="rounded bg-ink-900 px-1.5 py-0.5 text-[10px] text-slate-400">{activeSetupCount}</span>
-          </button>
+          </button>}
           <button
             className={`inline-flex h-9 items-center justify-center gap-2 rounded-md text-sm font-semibold transition ${
               activeTab === "trades" ? "bg-cyan-400/15 text-cyan-100" : "text-slate-400 hover:bg-ink-800 hover:text-slate-100"
