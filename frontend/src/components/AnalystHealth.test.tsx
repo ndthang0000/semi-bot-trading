@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import { HealthPanel } from "./AnalystPanel";
+import { HealthPanel, TrackingStatus } from "./AnalystPanel";
 
 const sample = {
   scheduled: true,
@@ -49,4 +49,23 @@ test("does not offer scheduled reports for other feeds", () => {
   const text = renderToStaticMarkup(<HealthPanel data={{ ...sample, scheduled: false }} failed={false} />);
   expect(text).toContain("chỉ chạy thủ công");
   expect(text).not.toContain("London");
+});
+
+test("distinguishes active, overdue and final scenario states", () => {
+  const tracking = { id: "s", state: "waiting", checkpoint: "2026-12-15T07:30:00Z", gap: 0 };
+  const current = renderToStaticMarkup(<TrackingStatus tracking={tracking} ended={false} />);
+  expect(current).toContain("14:30");
+  expect(current).toContain("Đang chờ");
+  const overdue = renderToStaticMarkup(<TrackingStatus tracking={tracking} ended />);
+  expect(overdue).toContain("Đã qua hạn");
+  expect(overdue).not.toContain("Đang chờ");
+  const done = renderToStaticMarkup(<TrackingStatus tracking={{ ...tracking, state: "completed" }} ended />);
+  expect(done).toContain("Đạt mốc");
+  expect(done).not.toContain("chờ đối chiếu");
+});
+
+test.each(["waiting", "retry", "running", "missed", "failed"])("warns on unpublished %s slot", (state) => {
+  const slot = { slot: "live", due: "2026-12-15T07:30:00Z", state, reason: null };
+  const text = renderToStaticMarkup(<HealthPanel data={{ ...sample, slot }} failed={false} />);
+  expect(text).toMatch(/chưa phát hành/i);
 });

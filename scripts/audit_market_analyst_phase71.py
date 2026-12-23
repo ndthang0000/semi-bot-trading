@@ -1,4 +1,6 @@
 """Offline reconciliation of five original Codex artifacts against candles and the API projection."""
+import argparse
+from pathlib import Path
 import hashlib
 import json
 import sqlite3
@@ -58,6 +60,11 @@ def compare(db, feed, name, target):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--legacy-archive", type=Path, help="Pre-migration DEV database")
+    archive = parser.parse_args().legacy_archive
+    if archive:
+        j.FEED = archive.resolve()
     target = j.ROOT/"var/market-analyst-phase71"
     target.mkdir(exist_ok=True)
     with closing(sqlite3.connect(j.DB.as_uri()+"?mode=ro",uri=True)) as db, closing(worker.feed()) as feed:

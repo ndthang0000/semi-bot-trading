@@ -1,4 +1,5 @@
 """Replay the frozen DEV set locally without launching Codex or touching the holdout."""
+import argparse
 import json
 import sqlite3
 from contextlib import closing
@@ -56,20 +57,28 @@ def simulate(data, now, feed, traces):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--legacy-archive", type=Path, help="Pre-migration Cent database for historical audits")
+    args = parser.parse_args()
+    path = args.legacy_archive or ROOT / "var/trading.sqlite3"
+    source = "mt5:XAUUSDc" if args.legacy_archive else "mt5:XAUUSDm"
     cases = [c for c in json.loads((DOC / "cases.json").read_text()) if c["split"] == "dev"]
     require([c["id"] for c in cases] == [f"X{i:02}" for i in range(1, 17)], "unexpected DEV manifest")
     hourly, intraday = load("H1"), load("M15")
     results, ids = [], set()
     now = datetime.now(UTC)
-    with closing(sqlite3.connect((ROOT / "var/trading.sqlite3").as_uri()+"?mode=ro", uri=True)) as db:
+    with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro", uri=True)) as db:
         db.execute("BEGIN")
         for case in cases:
-            snap = build_snapshot(db, parse(case["as_of_utc"]), source="mt5:XAUUSDc")
+            snap = build_snapshot(db, parse(case["as_of_utc"]), source=source)
             expected = chart(case, hourly, intraday)
+            matches = True
             for tf in ("H1", "M15"):
                 rows = snap["frames"][tf]["candles"]
                 actual = [[r[k] for k in ("open_time", "open", "high", "low", "close")] for r in rows[-48:]]
-                require(actual == expected[tf], f"{case['id']} {tf} OHLC changed")
+                matches = matches and actual == expected[tf]
+                require([r[0] for r in actual] == [r[0] for r in expected[tf]], "timestamp drift")
+                require(not args.legacy_archive or actual == expected[tf], f"{case['id']} {tf} OHLC changed")
             data, payload, _ = prepare(snap, OUT)
             require(prepare(snap, OUT)[1] == payload, "unstable input")
             traces = []
@@ -78,7 +87,7 @@ def main():
             ids.update(current)
             results.append(dict(case=case["id"], status=snap["data_status"], cutoff=data["as_of"],
                                 missing=data["missing"], choices=len(current), zones=len(data["zones"]),
-                                hash=snap["data_hash"], chart_match=True, tracker_match=True,
+                                hash=snap["data_hash"], source=source, chart_match=matches, tracker_match=True,
                                 events=traces))
     cached = []
     for path in sorted(OUT.glob("*/approved.json")):
@@ -90,7 +99,7 @@ def main():
             cached.append(dict(run=path.parent.name, accepted=True))
         except (ValueError, KeyError, TypeError, OSError) as exc:
             cached.append(dict(run=path.parent.name, accepted=False, error=type(exc).__name__))
-    target = ROOT / "var/market-analyst-phase5.json"
+    target = ROOT / ("var/market-analyst-phase5.json" if args.legacy_archive else "var/market-analyst-phase81.json")
     target.write_text(json.dumps(dict(mode="offline", cases=results, distinct_scenarios=len(ids),
                                       cached_responses=cached), indent=2), encoding="utf8")
     print(target, len(results), len(ids), cached)

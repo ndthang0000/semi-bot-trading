@@ -4,6 +4,8 @@ import { analyst } from "../api/analyst";
 
 export type Study = {
   readOnly?: boolean;
+  readerFeedback?: boolean;
+  milestones?: Record<string, number>;
   version: string | null;
   changed: boolean;
   halted: boolean;
@@ -22,7 +24,7 @@ export type Study = {
   means: Record<string, number>;
   score: number | null;
   median_seconds: number | null;
-  observations: { id: string; as_of: string }[];
+  observations: { id: string; as_of: string; previous?: boolean }[];
   blockers: string[];
   checks: { direction_changed: boolean }[];
 };
@@ -84,11 +86,13 @@ export function ScoreForm({
   position,
   started,
   onSaved,
+  live = false,
 }: {
   sample: string;
   position?: number;
   started?: number;
   onSaved?: () => void;
+  live?: boolean;
 }) {
   const [points, setPoints] = useState([0, 0, 0, 0, 0]);
   const [comment, setComment] = useState("");
@@ -97,7 +101,14 @@ export function ScoreForm({
   const client = useQueryClient();
   const send = useMutation({
     mutationFn: () =>
-      analyst("/evaluation/score", { sample, position, points, seconds: Number(seconds), comment, critical }),
+      analyst(live ? "/reader/score" : "/evaluation/score", {
+        sample,
+        position,
+        points,
+        seconds: Number(seconds),
+        comment,
+        critical,
+      }),
     retry: false,
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: ["analyst", "/evaluation"] });
@@ -156,10 +167,12 @@ export function ScoreForm({
         maxLength={1000}
         onChange={(e) => setComment(e.target.value)}
       />
-      <label>
-        <input type="checkbox" checked={critical} onChange={(e) => setCritical(e.target.checked)} /> Sai nguồn
-        giá, lộ dữ liệu tương lai hoặc ảnh hưởng Line
-      </label>
+      {!live && (
+        <label>
+          <input type="checkbox" checked={critical} onChange={(e) => setCritical(e.target.checked)} /> Sai
+          nguồn giá, lộ dữ liệu tương lai hoặc ảnh hưởng Line
+        </label>
+      )}
       {critical && (
         <p className="ai-warning">
           Cần mô tả lỗi. Gửi phiếu này sẽ dừng công bố, lịch phân tích và lớp AI trên DEV.
@@ -250,6 +263,11 @@ export function AnalystStudy({ data, open }: { data: Study; open: (id: string) =
         <small>
           {data.ready} bộ sẵn sàng · {data.successful}/50 lượt thành công · {data.failed} lỗi
         </small>
+        {data.milestones && (
+          <small>
+            Đã chạm {data.milestones.testing} · Từng xác nhận {data.milestones.confirmed}
+          </small>
+        )}
         <strong>Quan sát · {data.days}/10 ngày có báo cáo</strong>
         <progress max={20} value={data.rated} />
         <small>
@@ -283,7 +301,7 @@ export function AnalystStudy({ data, open }: { data: Study; open: (id: string) =
             <summary>Báo cáo theo phiên cần chấm</summary>
             {data.observations.map((o) => (
               <button key={o.id} onClick={() => open(o.id)}>
-                {stamp(o.as_of)} VN
+                {stamp(o.as_of)} VN {o.previous ? "· bản cũ" : ""}
               </button>
             ))}
           </details>

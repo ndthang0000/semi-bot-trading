@@ -58,6 +58,11 @@ def observe(db, now):
     return observations,missed
 
 
+def earlier(db):
+    return [dict(id=r[0],as_of=r[1],previous=True) for r in db.execute(
+        "SELECT id,as_of FROM analyst_previous_observations ORDER BY as_of DESC")]
+
+
 def record(db, reader, body, now):
     if body.position is not None:
         current = blind(db,reader)
@@ -65,7 +70,7 @@ def record(db, reader, body, now):
             raise ValueError("Scorecard unavailable or already scored")
         variant = db.execute("SELECT ordering FROM analyst_cases WHERE id=?",(body.sample,)).fetchone()[0][body.position-1]
     else:
-        if body.sample not in {r["id"] for r in observe(db,now)[0]}:
+        if body.sample not in {r["id"] for r in observe(db,now)[0]+earlier(db)}:
             raise ValueError("Expected a published observation")
         variant = "observation"
     db.execute("INSERT INTO analyst_scores VALUES(?,?,?,?,?,?,?,?)",
@@ -145,21 +150,32 @@ def summary(db, reader, now):
     rated = {r["sample"] for r in scores if r["variant"]=="observation"}
     outcomes = {}
     views = 0
+    milestones = {"testing":0,"confirmed":0}
     if eligible:
-        for row in db.execute("SELECT briefing_id,state,gap FROM scenarios"):
+        for row in db.execute("SELECT id,briefing_id,state,gap FROM scenarios"):
             if row["briefing_id"] in eligible:
                 key = "incomplete" if row["gap"] else row["state"]
                 outcomes[key] = outcomes.get(key,0)+1
+                if not row["gap"]:
+                    for event in db.execute("SELECT DISTINCT kind FROM scenario_events WHERE scenario_id=?",(row["id"],)):
+                        if event[0] in milestones:
+                            milestones[event[0]] += 1
         views = sum(r[0] in eligible for r in db.execute("SELECT briefing_id FROM analyst_views"))
-    return dict(version=study["version"][:12] if study else None,started=study["started"] if study else None,
+    previous_ids = {o["id"] for o in earlier(db)}
+    previous_views = sum(r[0] in previous_ids for r in db.execute("SELECT briefing_id FROM analyst_views"))
+    previous_confirmed = db.execute("""SELECT count(DISTINCT s.id) FROM scenarios s
+        JOIN analyst_previous_observations p ON p.id=s.briefing_id
+        JOIN scenario_events e ON e.scenario_id=s.id WHERE e.kind='confirmed'""").fetchone()[0]
+    return dict(previous_views=previous_views,previous_count=len(previous_ids),previous_rated=len(previous_ids & rated),
+                previous_confirmed=previous_confirmed,version=study["version"][:12] if study else None,started=study["started"] if study else None,
                 changed=changed,controls=flags(),halted=halted(db),cases=db.execute("SELECT count(*) FROM analyst_cases").fetchone()[0],
                 ready=len(ready_cases(db)),paired=len(paired),means=means,choice=choice,
                 checks=checks,days=days,valid=len(eligible),due=due,ontime=ontime,rated=len(ratings),
                 score=mean(ratings) if ratings else None,median_seconds=median(timed) if timed else None,
                 calls=len(calls),successful=sum(c["status"]=="ok" for c in calls),
                 failed=sum(c["status"]=="failed" for c in calls),c_fits=c_fit,
-                observations=[r for r in observations if r["id"] not in rated],
-                outcomes=outcomes,views=views,blockers=reasons,live=False)
+                observations=[r for r in observations+earlier(db) if r["id"] not in rated],
+                outcomes=outcomes,milestones=milestones,views=views,blockers=reasons,live=False)
 
 
 def write_report(db):
@@ -167,7 +183,7 @@ def write_report(db):
     now = datetime.now(UTC)
     reports = [summary(db,reader,now) for reader in readers]
     lines = ["# Nghiệm thu Phase 8 · DEV", "", "Cập nhật "+now.isoformat(),
-             "", "LIVE chưa được bật. Macro chưa có nguồn. Chi phí tiền tệ chưa có dữ liệu từ CLI.",
+             "", "LIVE chỉ đọc báo cáo và gửi phản hồi vào nhật ký AI. Macro chưa có nguồn. Chi phí tiền tệ chưa có dữ liệu từ CLI.",
              "C cần 12 lượt cho ba phiên mỗi ngày, vượt giới hạn 6 lượt. Độ trễ C là tổng thời gian xử lý bốn cuộc gọi, không gồm thời gian chờ lịch thử.", ""]
     for index,r in enumerate(reports,1):
         lines.extend([f"## Phiếu {index} · {r['version']}", "",
@@ -176,6 +192,8 @@ def write_report(db):
                       f"- Quan sát {r['days']}/10 ngày, {r['valid']} bản hợp lệ. Đúng giờ {r['ontime']}/{r['due']}.",
                       f"- Đã chấm {r['rated']}/20. Điểm {r['score'] or 'chưa có'}. Trung vị đọc {r['median_seconds'] or 'chưa có'} giây.",
                       f"- Phương án đề xuất {r['choice'] or 'chưa chọn'}. {r['means'] or ''}",
+                      f"- Tách riêng phiên bản cũ · {r['previous_count']} bản, {r['previous_views']} lượt xem vùng, {r['previous_rated']} đã chấm, {r['previous_confirmed']} kịch bản từng xác nhận sau khi tính lại.",
+                      f"- Đã chạm vùng {r['milestones']['testing']}. Từng xác nhận {r['milestones']['confirmed']}.",
                       f"- Lượt xem vùng {r['views']}. Trạng thái kịch bản {r['outcomes'] or 'chưa có'}.",
                       *["- "+s for s in r["blockers"]], ""])
     folder = j.ROOT/"var/market-analyst-phase8"

@@ -33,14 +33,12 @@ def digest(raw):
 
 
 def fingerprint():
-    files = [j.ROOT/"config/trading.toml", j.ROOT/"config/market-analyst.toml",
-             runner.SKILL/"SKILL.md", runner.SKILL/"references/method.md",
-             j.ROOT/"scripts/market_analyst_cases.py"]
-    files += list((j.ROOT/"semi_bot_trading/market_analyst").glob("*.py"))
-    files += [j.ROOT/"semi_bot_trading"/name for name in
-              ("chart.py","context.py","structure.py","volume_profile.py","line_reaction_market_snapshot.py")]
-    files += [j.ROOT/"docs/market-analyst"/name for name in ("cases.json","bars_H1.csv","bars_M15.csv")]
-    hashes = {p.relative_to(j.ROOT).as_posix():digest(p.read_bytes()) for p in files}
+    from .operations import manifest
+    versions=manifest("v1")["files"]
+    hashes={path:value for key,group in versions.items() if key!="app" for path,value in group.items()}
+    for path in ("scripts/market_analyst_cases.py","docs/market-analyst/cases.json",
+                 "docs/market-analyst/bars_H1.csv","docs/market-analyst/bars_M15.csv"):
+        hashes[path]=digest((j.ROOT/path).read_bytes())
     return digest(j.encode(hashes).encode()),hashes
 
 

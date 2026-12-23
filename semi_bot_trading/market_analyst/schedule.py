@@ -1,4 +1,4 @@
-"""One Windows Task Scheduler tick. DEV research only, no order or messaging clients."""
+"""One Windows Task Scheduler tick. LIVE research only, no order or messaging clients."""
 import argparse
 import getpass
 import json
@@ -22,7 +22,7 @@ WINDOW = timedelta(minutes=30)
 STATUS = j.ROOT / "var/market-analyst-scheduler.json"
 CONFIG = j.ROOT / "config/market-analyst.toml"
 TRANSIENT = {"Codex failed: network", "Codex failed: connect", "TimeoutExpired", "ConnectionError",
-             "OperationalError", "stale DEV candle"}
+             "OperationalError", "stale candle"}
 
 
 def calendar():
@@ -44,7 +44,7 @@ def slots(start, end, cfg):
                 if (day.isoformat() in cfg["closed_dates"] or day.strftime("%m-%d") in cfg["annual_closures"]
                         or f"{day}/{name}" in cfg["closed_slots"]):
                     reason = "holiday"
-                key = f"DEV/exness/{SOURCE}/XAUUSD/{day}/{name}"
+                key = f"{j.ENV}/exness/{SOURCE}/XAUUSD/{day}/{name}"
                 result.append((due, key, reason))
             day += timedelta(days=1)
     return sorted(result)
@@ -68,7 +68,7 @@ def remaining(now):
 
 
 def python_map(snap):
-    data = build_map(snap)
+    data = build_map(snap,intraday=True)
     return [dict(low=z["low"], high=z["high"], role=z["role"],
                  reason=data["evidence"][z["seed_ids"][0]]["reason"]) for z in data["zones"]]
 
@@ -137,7 +137,7 @@ def acquire(db, now, start, cfg, cutoff):
             db.execute("""UPDATE analyst_slots SET state='published',run_id=?,reason='reused',updated=?
                           WHERE slot=?""",(run["id"],stamp,key))
             continue
-        claimed = j.claim(db,run["id"])
+        claimed = j.claim(db,run["id"],slot=key)
         if not claimed:
             raise RuntimeError("claim failed")
         db.execute("INSERT INTO analyst_attempts VALUES(?,?)",(run["id"],key))
@@ -154,7 +154,9 @@ def read_status():
 
 
 def health(db, source, now):
-    status = read_status()
+    from .controls import flags
+    scheduled = source == SOURCE and flags()["schedule"]
+    status = read_status() if scheduled else {}
     last = db.execute("""SELECT as_of,finished FROM runs WHERE source=? AND mode='current'
                        AND status='published' ORDER BY as_of DESC LIMIT 1""",(source,)).fetchone()
     latest = db.execute("""SELECT id,status,as_of,error FROM runs WHERE source=? AND mode='current'
@@ -166,11 +168,22 @@ def health(db, source, now):
         if row:
             fallback = dict(as_of=latest["as_of"],zones=json.loads(row[0]))
     slot = db.execute("SELECT * FROM analyst_slots ORDER BY due DESC LIMIT 1").fetchone()
+    # Derive missing sessions from the calendar even if the scheduler never wrote a slot.
+    expected=[(due,key) for due,key,reason in slots(now-timedelta(days=1),now,calendar()) if not reason] if scheduled else []
+    late=False
+    if expected:
+        due,key=expected[-1]
+        slot=db.execute("SELECT * FROM analyst_slots WHERE slot=?",(key,)).fetchone()
+        if not slot:
+            slot=dict(slot=key,due=due.isoformat(),state="missed" if now>due+WINDOW else "waiting",reason="no_tick")
+        late=now-due>timedelta(minutes=10) and slot["state"]!="published"
     age = (now-parse(last["as_of"])).total_seconds() if last else None
     budget = remaining(now)
-    return dict(source=source, scheduled=source==SOURCE, checked=status.get("checked"),
-                scheduler_error=status.get("error"), next=upcoming(now,calendar()) if source==SOURCE else None,
-                slot=dict(slot) if slot and source==SOURCE else None, remaining=budget,
+    from .operations import backup_status
+    return dict(environment=j.ENV,late=late,market_open=trading_time(now),backup=backup_status(now),
+                source=source, scheduled=scheduled, checked=status.get("checked"),
+                scheduler_error=status.get("error"), next=upcoming(now,calendar()) if scheduled else None,
+                slot=dict(slot) if slot and scheduled else None, remaining=budget,
                 manual_remaining=min(budget,max(0,MANUAL_LIMIT-manual_used(db,now))),
                 last_success=dict(last) if last else None, age_seconds=age,
                 latency_seconds=(parse(last["finished"])-parse(last["as_of"])).total_seconds() if last else None,
@@ -179,8 +192,10 @@ def health(db, source, now):
 
 def tick(now):
     from .controls import flags, halted
-    if not flags()["schedule"]:
+    if j.ENV != "LIVE" or not flags()["schedule"]:
         return
+    if not j.DB.is_file():
+        raise RuntimeError("Missing LIVE journal")
     cfg = calendar()
     prior = read_status().get("checked")
     start = min(parse(prior),now-WINDOW) if prior else now-WINDOW
@@ -190,9 +205,11 @@ def tick(now):
         with closing(worker.feed()) as feed:
             cutoff = fresh(feed,now)
     with j.connect(write=True) as db:
-        if halted(db):
-            raise RuntimeError("Integrity review required")
-        job = acquire(db,now,start,cfg,cutoff)
+        locked=halted(db)
+        job = None if locked else acquire(db,now,start,cfg,cutoff)
+    if locked:
+        worker.catch_up()
+        raise RuntimeError("Integrity review required")
     if job:
         try:
             worker.run_claimed(job)
@@ -200,9 +217,6 @@ def tick(now):
             with j.connect(write=True) as db:
                 reconcile(db,datetime.now(UTC))
     worker.catch_up()
-    if not job and flags()["multi_agent"]:
-        from .evaluation import advance
-        advance(now)
 
 
 def diagnose(now):
@@ -226,8 +240,8 @@ def main():
     mode.add_argument("--tick",action="store_true")
     mode.add_argument("--probe",action="store_true")
     args = parser.parse_args()
-    if not j.ROOT.name.lower().endswith("-dev"):
-        raise RuntimeError("DEV checkout required")
+    if j.ENV != "LIVE":
+        raise RuntimeError("LIVE checkout required")
     now = datetime.now(UTC)
     if not args.tick:
         report = diagnose(now)
@@ -239,12 +253,6 @@ def main():
     status = dict(user=getpass.getuser(),checked=now.isoformat())
     try:
         tick(now)
-        from .controls import flags
-        if flags()["schedule"]:
-            from .assessment import write_report
-            with j.connect() as db:
-                if db.execute("SELECT 1 FROM analyst_study").fetchone():
-                    write_report(db)
     except Exception as exc:
         status["error"] = str(exc)[:120] if isinstance(exc,RuntimeError) else type(exc).__name__
         if isinstance(exc, sqlite3.Error):

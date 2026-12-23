@@ -106,12 +106,12 @@ def h1_context(snapshot, cfg, app):
 
 
 def reference_evidence(snapshot):
-    labels = {"previous_week": "tuần trước", "previous_day": "ngày trước",
+    labels = {"sunday":"phiên Chủ Nhật", "previous_week": "tuần trước", "previous_day": "ngày trước",
               "asia": "phiên Á", "london": "phiên London", "new_york": "phiên New York"}
     for name, ref in snapshot["levels"].items():
         if not ref:
             continue
-        tf = "D1" if name.startswith("previous") else "M15"
+        tf = "D1" if name.startswith("previous") or name=="sunday" else "M15"
         bars = [b for b in snapshot["frames"][tf]["candles"]
                 if ref["start"] <= b["open_time"] < ref["end"]]
         for field in ("high", "low"):

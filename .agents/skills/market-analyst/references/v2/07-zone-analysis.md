@@ -1,0 +1,3 @@
+# zone analysis
+
+Rank up to three distinct zones by structural significance, current reach and quality of independent evidence. Always cover every scenario zone. If zones exist give at least one note even when abstaining from scenarios. For each note select one to three basis IDs from that zone's support and context including a support seed. Explain why this area matters relative to an alternative and give a specific weakness. Select one challenge from its counter list or local M15/H1/leg observations outside its basis. No invented overlap. Intraday M15 pivots, session levels and profile are eligible where engine supplied. Repeated touches alone do not prove weakening.

@@ -237,3 +237,107 @@
 .ai-study {
   overflow-wrap: anywhere;
 }
+
+.analyst .ai-pulse {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid #2d565e;
+  border-radius: 10px;
+  background: linear-gradient(120deg, #102f36, #101928);
+  font-variant-numeric: tabular-nums;
+}
+.analyst .ai-pulse strong {
+  font-size: 19px;
+  color: #99f6e4;
+}
+.analyst .ai-pulse h3 {
+  font-size: 12px;
+  color: #a5f3fc;
+}
+.analyst .ai-status {
+  display: block;
+  color: #5eead4;
+  margin-bottom: 6px;
+}
+.analyst .ai-ended .ai-status {
+  color: #fcd38d;
+}
+.analyst .ai-ended button {
+  background: #151e2d;
+  border-style: dashed;
+  color: #cbd5e1;
+}
+.analyst .ai-zone small {
+  display: block;
+  line-height: 1.55;
+}
+
+.analyst .ai-zone button[data-side="BUY"] {
+  --side: #34d399;
+}
+.analyst .ai-zone button[data-side="SELL"] {
+  --side: #fb565f;
+}
+.analyst .ai-zone button[data-side] {
+  --tone: var(--side, #a78bfa);
+  border-left: 3px solid var(--tone);
+  font-variant-numeric: tabular-nums;
+  gap: 4px;
+  padding: 8px 7px;
+}
+.analyst .ai-zone button[data-side] :is(b, svg) {
+  color: var(--tone);
+}
+.analyst .ai-zone button[data-side]:is([aria-pressed="true"], :hover:not(:disabled)) {
+  border-color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 14%, #0b1220);
+}
+
+.analyst .ai-zone-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  white-space: nowrap;
+  font-size: 12px;
+  color: #cbd5e1;
+}
+.analyst .ai-zone-switch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.analyst .ai-zone-switch button {
+  flex: none;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.analyst .ai-zone-switch [role="switch"] span {
+  display: block;
+  width: 34px;
+  height: 20px;
+  border-radius: 12px;
+  background: #52627b;
+  padding: 3px;
+  box-sizing: border-box;
+}
+.analyst .ai-zone-switch [role="switch"] span::before {
+  content: "";
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: white;
+  transition: transform 150ms ease;
+}
+.analyst .ai-zone-switch [aria-checked="true"] span {
+  background: #059669;
+}
+.analyst .ai-zone-switch [aria-checked="true"] span::before {
+  transform: translateX(14px);
+}

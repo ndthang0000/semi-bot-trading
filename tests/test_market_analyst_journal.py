@@ -19,6 +19,7 @@ from tests.test_market_analyst_runner import answer, packet
 
 class JournalTest(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.object(j, "ENV", "DEV"))
         switches = self.enterContext(patch("semi_bot_trading.market_analyst.controls.flags",
                                 return_value=dict(module=True,schedule=True,overlay=True,multi_agent=True)))
         self.enterContext(patch.object(routes,"flags",switches))
@@ -26,6 +27,8 @@ class JournalTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name)/"journal.db"
         root = self.path.parent/"test-dev"
+        self.variant_path = root / "flags.json"
+        self.enterContext(patch("semi_bot_trading.market_analyst.operations.SWITCHES", self.variant_path))
         (root/"config").mkdir(parents=True)
         (root/"config/trading.toml").write_text("[test]")
         self.enterContext(patch.object(j,"ROOT",root))
@@ -71,6 +74,33 @@ class JournalTest(unittest.TestCase):
                 track(db,self.feed,self.at(m))
         with j.connect(self.path) as db:
             return [tuple(r) for r in db.execute("SELECT at,kind,details FROM scenario_events ORDER BY rowid")]
+
+    def test_no_invalidation_until_contact(self):
+        self.publish()
+        for minute in (15,30,45,60):
+            self.bar(minute,3280,3290,3285)
+        self.bar(60,3280,3290,3285,"H1")
+        self.bar(75,3301,3309,3308)
+        self.assertEqual([e[1] for e in self.replay(60,75)],["waiting","testing","confirmed"])
+        self.bar(90,3300,3321,3310)
+        self.replay(90)
+        with j.connect(self.path) as db:
+            self.assertEqual(tuple(db.execute("SELECT mfe,mae FROM analyst_excursions").fetchone()),(13,8))
+
+    def test_publication_minute_excluded_but_first_hour_close_valid(self):
+        self.publish(current=True)
+        for minute in range(1,16):
+            low = 3301 if minute in (1,6) else 3309
+            self.feed.execute("INSERT INTO candles VALUES(?,?,?,?,?,?,?,?)",
+                ("XAUUSD",self.source,"M1",self.at(minute-1).isoformat(),self.at(minute).isoformat(),3311,low,3310))
+        self.bar(15,3301,3311,3310)
+        for minute in (30,45,60):
+            self.bar(minute,3290,3310,3298)
+        self.bar(60,3290,3311,3298,"H1")
+        events=self.replay(15,60)
+        self.assertEqual([e[1] for e in events],["waiting","testing","confirmed","invalidated"])
+        self.assertEqual(events[1][0],self.at(6).isoformat())
+        self.assertEqual(events[-1][0],self.at(60).isoformat())
 
     def test_restart_matches_bulk(self):
         self.publish()
@@ -272,3 +302,28 @@ class JournalTest(unittest.TestCase):
         self.assertEqual(row["metadata"]["usage"]["input_tokens"],8)
         with j.connect(self.path) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM snapshots").fetchone()[0],1)
+
+    def test_v2_publication_and_reader(self):
+        self.variant_path.write_text('{"analyst_version":"v2"}')
+        d = packet()
+        d.update(contract="v2", events={}, coverage="none", facts={"E2": {"group":"a"}})
+        d["zones"]["Z1"]["counter"]=["E1"]
+        a=answer()
+        a.update(summary_refs=["E2"],recap=[],zone_notes=[dict(zone="Z1",basis=["E2"],challenge="E1",why="Gần đáy",weakness="Đà giảm mạnh")])
+        a["scenarios"][0]["watch"]="Quan sát rút chân"
+        rid = self.api.post(self.url+"/runs",json={"as_of":self.t.isoformat()}).json()["id"]
+        connect = j.connect
+        folder=self.path.parent/"v2"
+        folder.mkdir()
+        with patch.object(j,"connect",lambda path=self.path, **kw: connect(path, **kw)), patch.object(
+                worker,"feed",return_value=sqlite3.connect(":memory:")), patch.object(
+                worker,"build_snapshot",return_value=dict(source=self.source,data_hash="fixture",blockers=[])), patch.object(
+                runner,"prepare",return_value=(d,b"research","skill")), patch.object(
+                runner,"login",return_value=("codex",{})), patch.object(
+                runner,"reserve",return_value=folder), patch.object(
+                runner,"invoke",return_value=(json.dumps(a),None,"test")) as call:
+            self.assertTrue(worker.work().is_file())
+            call.assert_called_once()
+        detail=self.api.get(self.url+"/briefings/"+rid).json()
+        self.assertEqual(detail["review"]["notes"]["Z1"]["why"],"Gần đáy")
+        self.assertEqual(detail["review"]["watch"]["Z1_up"],"Quan sát rút chân")

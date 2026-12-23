@@ -121,7 +121,32 @@ def rank(group, observations, bars, atr, price, bias, cfg):
                 opposing_ids=[e["id"] for e in against], conflicts=conflicts)
 
 
-def build_map(snapshot, cfg=None):
+def intraday_points(snapshot, price, width):
+    """Candidate levels for a current briefing, independent of structural legs."""
+    tf = snapshot["frames"]["M15"]
+    for pivot in tf["zigzag"][-4:]:
+        value = pivot["price"]
+        side = "support" if pivot["side"]=="low" else "resistance"
+        yield evidence("intraday","M15",value,value,[pivot["time"]],pivot["confirmed_at"],
+                       "M15:"+pivot["time"],f"M15 Swing {pivot['side']} = {fmt(value)}",side)
+    for ref in reference_evidence(snapshot):
+        if ref["kind"] not in ("asia","london","new_york","sunday","previous_day"):
+            continue
+        yield dict(ref,kind="intraday",group=ref["group"]+":"+ref["details"]["field"],
+                   role="support" if ref["details"]["field"]=="low" else "resistance")
+    vp = snapshot["tick_volume_profiles"].get("current_broker_day",{})
+    if vp.get("status")=="ready":
+        stamp = vp["last_bar_close"]
+        for name in ("poc","vah","val"):
+            value = quantize(vp[name],snapshot["tick_size"])
+            if abs(price-value) <= width:
+                continue
+            yield evidence("intraday","M1",value,value,[stamp],stamp,"profile:"+name+":"+str(value),
+                           f"{name.upper()} phiên hiện tại = {fmt(value)}",
+                           "support" if value<price else "resistance")
+
+
+def build_map(snapshot, cfg=None, *, intraday=False):
     cfg = cfg or settings()
     report = {k: snapshot[k] for k in ("symbol", "source", "as_of_utc", "data_status",
                                       "missing", "blockers", "data_hash")}
@@ -171,6 +196,34 @@ def build_map(snapshot, cfg=None):
     report["audit"].sort(key=lambda z: (z["state"] != "near", -z["score"], z["distance_atr"], z["id"]))
     report["zones"] = [z for z in report["audit"] if z["state"] in ("near", "far")][:cfg["max_zones"]]
     report["priority_ids"] = [z["id"] for z in report["zones"] if z["state"] == "near"][:cfg["max_priority"]]
+    if intraday:
+        # Reserve at most two positions, leaving the structural map intact
+        # whenever a near intraday level overlaps an existing area.
+        report["formula_version"] = 2
+        local = []
+        local_cfg = {**cfg,"structure_points":{**cfg["structure_points"],"intraday":20}}
+        for point in intraday_points(snapshot,price,width):
+            group = clusters([point],width,cap,tick)[0]
+            z = rank(group,[],snapshot["frames"]["M15"]["candles"],atr,price,bias["value"],local_cfg)
+            if z["state"]=="near":
+                local.append((z,point))
+        chosen = []
+        ordered = sorted(local,key=lambda pair:pair[0]["distance_atr"])
+        if ordered:
+            ordered[1:] = sorted(ordered[1:],key=lambda pair:pair[0]["role"]==ordered[0][0]["role"])
+        for z,point in ordered:
+            if any(q["low"]<=z["high"] and q["high"]>=z["low"] for q in report["zones"]+chosen):
+                continue
+            if len(chosen)>=min(2,cfg["max_zones"]):
+                break
+            report["evidence"][point["id"]] = point
+            report["audit"].append(z)
+            chosen.append(z)
+        if chosen:
+            keep = sorted(report["zones"], key=lambda z:z["distance_atr"])[:cfg["max_zones"]-len(chosen)]
+            report["zones"] = keep + chosen
+            report["zones"].sort(key=lambda z:(z["state"]!="near",-z["score"]))
+            report["priority_ids"] = [z["id"] for z in report["zones"] if z["state"]=="near"][:cfg["max_priority"]]
     return report
 
 

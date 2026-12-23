@@ -1,0 +1,50 @@
+[
+  {
+    "file": "01-market-structure.md",
+    "when": "always"
+  },
+  {
+    "file": "02-swing-analysis.md",
+    "when": "legs"
+  },
+  {
+    "file": "03-fibonacci-analysis.md",
+    "when": "fib"
+  },
+  {
+    "file": "04-impulse-analysis.md",
+    "when": "impulse"
+  },
+  {
+    "file": "05-liquidity-analysis.md",
+    "when": "zones"
+  },
+  {
+    "file": "06-volume-profile.md",
+    "when": "volume"
+  },
+  {
+    "file": "07-zone-analysis.md",
+    "when": "zones"
+  },
+  {
+    "file": "08-scenario-analysis.md",
+    "when": "choices"
+  },
+  {
+    "file": "09-thesis-review.md",
+    "when": "always"
+  },
+  {
+    "file": "10-market-memory.md",
+    "when": "prior"
+  },
+  {
+    "file": "11-market-recap.md",
+    "when": "events"
+  },
+  {
+    "file": "12-report-guidelines.md",
+    "when": "always"
+  }
+]

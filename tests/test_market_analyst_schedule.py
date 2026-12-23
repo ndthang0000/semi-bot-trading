@@ -15,6 +15,7 @@ MIN = timedelta(minutes=1)
 
 class ScheduleTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.object(j, "ENV", "DEV"))
         td = tempfile.TemporaryDirectory()
         self.addCleanup(td.cleanup)
         root = Path(td.name)
