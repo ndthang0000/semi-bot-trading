@@ -17,8 +17,9 @@ import {
 } from "lightweight-charts";
 import { ArrowDown, ArrowUp, Newspaper, Star } from "lucide-react";
 import { type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { findCurrentDayVolumeProfile, findVolumeProfileForRange, TODAY_VOLUME_PROFILE_CONTENT } from "./chart/volumeProfileDrawing";
 import { createManualZone, updateZoneOverride, type NewsResponse } from "../api/chart";
-import { createChartDrawing, deleteChartDrawing, updateChartDrawing } from "../api/chartDrawings";
+import { createChartDrawing, deleteChartDrawing, fetchCurrentBrokerDayVolumeProfilePreset, fetchPreviousBrokerDayVolumeProfilePreset, updateChartDrawing } from "../api/chartDrawings";
 import { h1ImpulsePreviewToSetupCandidate, previewH1Impulse, type H1ImpulsePreview, type H1ImpulseTargetMode } from "../api/h1Impulse";
 import { updateManualAiPlanLevels } from "../api/manualAi";
 import { updateQuickOrderLevels } from "../api/quickOrder";
@@ -290,6 +291,10 @@ export function TradingChart({ payload, illustration, drawings = [], spread, new
   const onZonePersistedRef = useRef(onZonePersisted);
   const newsDataRef = useRef(newsData);
   const drawingsRef = useRef(drawings);
+  const previousDayRequestPendingRef = useRef(false);
+  const previousDayCreatedRef = useRef<{ key: string; id: string } | null>(null);
+  const todayRequestPendingRef = useRef(false);
+  const todayProfileRef = useRef<ChartDrawing | null>(null);
   const handledZoneFocusRequestRef = useRef<number | null>(null);
   const handledTradeFocusRequestRef = useRef<number | null>(null);
   const drawPreviewZoneRef = useRef<PriceZone | null>(drawPreviewZone);
@@ -374,6 +379,12 @@ export function TradingChart({ payload, illustration, drawings = [], spread, new
   drawPreviewZoneRef.current = drawPreviewZone;
   candleDataRef.current = candleData;
 
+  useEffect(() => {
+    const created = previousDayCreatedRef.current;
+    if (created && drawings.some((drawing) => drawing.id === created.id)) previousDayCreatedRef.current = null;
+    const today = todayProfileRef.current;
+    if (today && drawings.some((drawing) => drawing.id === today.id && drawing.revision >= today.revision)) todayProfileRef.current = null;
+  }, [drawings]);
   ema34DataRef.current = ema34Data;
   ema200DataRef.current = ema200Data;
 
@@ -1313,6 +1324,88 @@ export function TradingChart({ payload, illustration, drawings = [], spread, new
       setDrawError(error instanceof Error ? error.message : "Could not update Volume Profile settings.");
     }
   }, [editDrawing, onDrawingsChanged]);
+
+  const createPreviousDayVolumeProfile = useCallback(async () => {
+    if (payloadRef.current.replay) {
+      setDrawError("Volume Profile v1 chưa hỗ trợ Replay.");
+      return;
+    }
+    if (previousDayRequestPendingRef.current) {
+      setDrawingMessage("Previous day Volume Profile đang được tạo.");
+      return;
+    }
+    previousDayRequestPendingRef.current = true;
+    try {
+      const preset = await fetchPreviousBrokerDayVolumeProfilePreset(payloadRef.current.symbol);
+      const key = `${preset.symbol}:${preset.range_start}:${preset.range_end}`;
+      const existing = findVolumeProfileForRange(drawingsRef.current, preset.symbol, preset.range_start, preset.range_end);
+      if (existing) {
+        setSelectedDrawingId(existing.id);
+        setDrawingMessage("Previous day Volume Profile đã tồn tại.");
+        return;
+      }
+      if (previousDayCreatedRef.current?.key === key) {
+        setSelectedDrawingId(previousDayCreatedRef.current.id);
+        setDrawingMessage("Previous day Volume Profile đã tồn tại.");
+        return;
+      }
+      const price = payloadRef.current.layers.candles.at(-1)?.close ?? 1;
+      const created = await persistDrawing(
+        "volume_profile_fixed_range",
+        [{ time: preset.range_start, price }, { time: preset.range_end, price }],
+        defaultVolumeProfileSettings(),
+      );
+      if (created && !drawingsRef.current.some((drawing) => drawing.id === created.id)) {
+        previousDayCreatedRef.current = { key, id: created.id };
+      }
+    } catch (error) {
+      setDrawError(error instanceof Error ? error.message : "Could not create previous-day Volume Profile.");
+    } finally {
+      previousDayRequestPendingRef.current = false;
+    }
+  }, [persistDrawing]);
+
+  const createOrRefreshTodayVolumeProfile = useCallback(async () => {
+    if (payloadRef.current.replay) {
+      setDrawError("Volume Profile v1 chưa hỗ trợ Replay.");
+      return;
+    }
+    if (todayRequestPendingRef.current) {
+      setDrawingMessage("Today Volume Profile đang được cập nhật.");
+      return;
+    }
+    todayRequestPendingRef.current = true;
+    try {
+      const preset = await fetchCurrentBrokerDayVolumeProfilePreset(payloadRef.current.symbol);
+      const cached = todayProfileRef.current;
+      const candidates = cached ? [cached, ...drawingsRef.current] : drawingsRef.current;
+      const existing = findCurrentDayVolumeProfile(candidates, preset.symbol);
+      const price = payloadRef.current.layers.candles.at(-1)?.close ?? 1;
+      const anchors = [{ time: preset.range_start, price }, { time: preset.range_end, price }];
+      if (existing) {
+        const updated = await updateChartDrawing(existing, { anchors });
+        todayProfileRef.current = updated;
+        setSelectedDrawingId(updated.id);
+        setDrawingMessage(`Today Volume Profile đã cập nhật ${preset.source_bar_count} nến M1.`);
+        onDrawingsChanged?.();
+        return;
+      }
+      const created = await persistDrawing(
+        "volume_profile_fixed_range",
+        anchors,
+        defaultVolumeProfileSettings(),
+        TODAY_VOLUME_PROFILE_CONTENT,
+      );
+      if (created) {
+        todayProfileRef.current = created;
+        setDrawingMessage(`Today Volume Profile đã tạo từ ${preset.source_bar_count} nến M1.`);
+      }
+    } catch (error) {
+      setDrawError(error instanceof Error ? error.message : "Could not create or update today's Volume Profile.");
+    } finally {
+      todayRequestPendingRef.current = false;
+    }
+  }, [onDrawingsChanged, persistDrawing]);
 
   useEffect(() => {
     const hotkeys = (event: KeyboardEvent) => {
@@ -2361,6 +2454,8 @@ export function TradingChart({ payload, illustration, drawings = [], spread, new
         onRangeMoveStart={beginRangeMoveDrawing}
         onVolumeProfileSettingsSave={(drawing, settings) => void saveVolumeProfileSettings(drawing, settings)}
         onDrawingDeselect={() => setSelectedDrawingId(null)}
+        onPreviousDayVolumeProfile={() => void createPreviousDayVolumeProfile()}
+        onTodayVolumeProfile={() => void createOrRefreshTodayVolumeProfile()}
         onSelect={(drawing) => {
           setSelectedCandle(null);
           setSelectedDrawingId(drawing.id);

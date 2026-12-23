@@ -6,6 +6,8 @@ type Props = {
   showOnMobile?: boolean;
   activeTool: ChartDrawingTool;
   onToolChange: (tool: ChartDrawingTool) => void;
+  onPreviousDayVolumeProfile: () => void;
+  onTodayVolumeProfile: () => void;
 };
 
 const STORAGE_KEY = "semi-bot-chart-drawing-toolbar-position-v1";
@@ -22,7 +24,7 @@ const tools: Array<{ key: ChartDrawingTool; label: string; hotkey: string; icon:
   { key: "copy_price", label: "Copy giá tại điểm click", hotkey: "Alt+C", icon: Copy },
 ];
 
-export function ChartDrawingToolbar({ activeTool, onToolChange, showOnMobile = false }: Props) {
+export function ChartDrawingToolbar({ activeTool, onToolChange, onPreviousDayVolumeProfile, onTodayVolumeProfile, showOnMobile = false }: Props) {
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{ pointerX: number; pointerY: number; x: number; y: number } | null>(null);
   const [position, setPosition] = useState(() => readPosition());
@@ -112,6 +114,22 @@ export function ChartDrawingToolbar({ activeTool, onToolChange, showOnMobile = f
           </button>
         );
       })}
+      <button
+        className="ml-1 h-9 shrink-0 rounded-lg border border-emerald-300/20 px-2 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-400/10"
+        title="Tạo Volume Profile cho broker day đã đóng gần nhất"
+        type="button"
+        onClick={onPreviousDayVolumeProfile}
+      >
+        Prev day
+      </button>
+      <button
+        className="ml-1 h-9 shrink-0 rounded-lg border border-cyan-300/20 px-2 text-[10px] font-semibold text-cyan-200 hover:bg-cyan-400/10"
+        title="Tạo hoặc cập nhật Volume Profile cho broker day hiện tại"
+        type="button"
+        onClick={onTodayVolumeProfile}
+      >
+        Today
+      </button>
     </div>
   );
 }

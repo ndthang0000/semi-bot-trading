@@ -30,6 +30,8 @@ type Props = {
   onRangeMoveStart: (event: React.PointerEvent<HTMLButtonElement>, drawing: ChartDrawing, anchorIndex: number) => void;
   onVolumeProfileSettingsSave: (drawing: ChartDrawing, settings: VolumeProfileSettings) => void;
   onDrawingDeselect: () => void;
+  onPreviousDayVolumeProfile: () => void;
+  onTodayVolumeProfile: () => void;
   onSelect: (drawing: ChartDrawing) => void;
   onToolChange: (tool: ChartDrawingTool) => void;
   onPointerDown: PointerEventHandler<HTMLDivElement>;
@@ -68,6 +70,8 @@ export function ChartDrawingControls(props: Props) {
         showOnMobile={props.showToolbarOnMobile}
         activeTool={props.activeTool}
         onToolChange={props.onToolChange}
+        onPreviousDayVolumeProfile={props.onPreviousDayVolumeProfile}
+        onTodayVolumeProfile={props.onTodayVolumeProfile}
       />
       <VolumeProfileSettingsEditor
         drawing={props.drawings.find((item) => item.drawing.id === props.selectedId)?.drawing ?? null}
