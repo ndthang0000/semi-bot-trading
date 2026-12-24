@@ -399,7 +399,7 @@ function StandardChartPage({ newsData, onManualReplay }: ChartPageProps & { onMa
           )}
         </section>
         <div className="hidden min-h-0 lg:block">
-          <Inspector analystPanel={mobileInspectorOpen && window.innerWidth<1024?null:ai.panel} accountLabels={accountLabels} payload={chartPayload} onZoneUpdated={refreshChart} />
+          <Inspector isReplay={isReplayRoute} analystPanel={mobileInspectorOpen && window.innerWidth<1024?null:ai.panel} accountLabels={accountLabels} payload={chartPayload} onZoneUpdated={refreshChart} />
         </div>
       </main>
       <MobileBottomSheet
@@ -410,7 +410,7 @@ function StandardChartPage({ newsData, onManualReplay }: ChartPageProps & { onMa
         title={selected ? `Inspector · ${selected.kind}` : "Inspector"}
       >
         <div className="h-full min-h-[20rem]">
-          <Inspector analystPanel={ai.panel} accountLabels={accountLabels} payload={chartPayload} onZoneUpdated={refreshChart} />
+          <Inspector isReplay={isReplayRoute} analystPanel={ai.panel} accountLabels={accountLabels} payload={chartPayload} onZoneUpdated={refreshChart} />
         </div>
       </MobileBottomSheet>
     </div>

@@ -242,6 +242,43 @@ Fund news hard guards take priority. Filled trades retain normal SL/TP/partial h
 
 ## Storage/API and scope
 
+### M15 Recovery playbook
+
+`m15_recovery_v1` uses one shared configuration per symbol in Playbooks → M15
+Recovery → Zones. Each Recovery Long/Short → BUY/SELL case has its own
+threshold, sessions, entry mode, stop/target settings and pending Limit TTL.
+Save without selecting accounts. Arm captures the checked execution
+accounts for one timed session. Apply updates the shared settings for all active
+workers without extending the session. Stop ends the entire session. Account
+risk controls remain independent. On upgrade, the most recently updated legacy
+profile seeds the shared settings. Active legacy sessions retain their own
+parameters until stopped or expired. The chart playbook selector
+only controls visibility. Use Dừng to stop scanning and cancel unfilled Limits
+belonging to the previous Arm. Existing positions continue with their broker
+SL/TP and configured management.
+
+The worker evaluates only closed M15 candles newer than Arm and younger than
+15 minutes. It shares Line Reaction's recovery thresholds and rejects candles
+that exceed both sides' thresholds. Same-direction Auto uses the existing
+structural SL and Limit retracement logic. Explicit Market is skipped when the
+structural stop exceeds the cap. Opposite-direction cases use a 1 H1 ATR stop
+and fixed R target measured from their entry, including for Limit. Pending
+expiry is the earliest of the case TTL from signal close, the selected session
+end and Arm expiry.
+
+The worker uses the shared broker execution and account risk gates. SQLite
+reserves at most one active attempt per account and symbol, and consumes a
+matched M15 close at most once even across restarts. If broker intent cannot
+be confirmed, the worker retains the reservation while reconciling.
+Apply invalidates unsent signals from the prior configuration. Existing orders keep
+their original deadlines. A retry retains the first Limit entry. Invalid geometry
+ends the signal. Stop requests cancellation and blocks re-arming the affected
+account until the worker confirms the outcome. A Limit can still fill while
+cancellation is outstanding. The panel shows the earliest of the signal TTL
+for the Limit, the selected session end and the Arm deadline in UTC.
+
+### Line Reaction storage
+
 line_reaction_plans stores account/direction/price/config, shared client_group_id, lifecycle, timestamps,
 signal/ATR/wave snapshot and last_error. Additive migration runs at startup.
 Create requests carry a client-generated idempotency key so a successful POST is

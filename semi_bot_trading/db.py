@@ -190,6 +190,42 @@ CREATE TABLE IF NOT EXISTS line_reaction_plans (
 CREATE UNIQUE INDEX IF NOT EXISTS line_reaction_one_active_account
 ON line_reaction_plans(account_label)
 WHERE status IN ('executing', 'pending', 'open', 'cancel_requested', 'reconciliation_required');
+
+CREATE TABLE IF NOT EXISTS m15_recovery_settings (
+    symbol TEXT PRIMARY KEY,
+    selected_accounts_json TEXT NOT NULL DEFAULT '[]',
+    config_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS m15_recovery_profiles (
+    account_label TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    config_json TEXT NOT NULL,
+    armed_at TEXT,
+    expires_at TEXT,
+    updated_at TEXT NOT NULL,
+    last_decision_json TEXT,
+    PRIMARY KEY (account_label, symbol)
+);
+CREATE TABLE IF NOT EXISTS m15_recovery_attempts (
+    id TEXT PRIMARY KEY,
+    account_label TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    signal_close TEXT NOT NULL,
+    armed_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    case_key TEXT NOT NULL,
+    config_json TEXT NOT NULL,
+    signal_json TEXT NOT NULL,
+    status TEXT NOT NULL,
+    detail TEXT,
+    levels_json TEXT,
+    UNIQUE (account_label, symbol, signal_close)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS m15_recovery_active_slot
+ON m15_recovery_attempts(account_label, symbol)
+WHERE status IN ('executing', 'pending', 'open', 'reconciliation_required');
+
 CREATE TABLE IF NOT EXISTS trade_fills (
     id TEXT PRIMARY KEY,
     trade_order_id TEXT NOT NULL,
@@ -675,6 +711,13 @@ def account_is_retired(conn: sqlite3.Connection, label: str) -> bool:
 
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA_SQL)
+    ensure_column(conn, "m15_recovery_settings", "selected_accounts_json", "TEXT NOT NULL DEFAULT '[]'")
+    # Never merge divergent running profiles. Identical profiles can share settings immediately.
+    conn.execute("""
+        INSERT OR IGNORE INTO m15_recovery_settings(symbol,config_json,updated_at)
+        SELECT symbol,MIN(config_json),MAX(updated_at) FROM m15_recovery_profiles
+        GROUP BY symbol HAVING COUNT(DISTINCT config_json)=1 AND MIN(config_json)!='{}'
+    """)
     ensure_column(conn, "line_reaction_plans", "client_group_id", "TEXT")
     ensure_column(conn, "line_reaction_plans", "visual_start", "TEXT")
     ensure_column(conn, "line_reaction_plans", "visual_end", "TEXT")

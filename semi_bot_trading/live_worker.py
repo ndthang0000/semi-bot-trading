@@ -21,6 +21,10 @@ from .config import AppConfig
 from .context import MarketContext, detect_and_store_bias, detect_and_store_macro_trend, detect_and_store_regime
 from .db import account_is_retired, connect, init_db, default_price_zone_expiry, first_parseable_datetime
 from .line_reaction import SESSION_ENDED_BEFORE_EXECUTION, validate_line_market_stop
+from .m15_recovery import (
+    PLAYBOOK as M15_RECOVERY_PLAYBOOK, RecoveryPricingError,
+    execution_is_current as recovery_execution_is_current, persist_recovery_limit,
+)
 from .mt5_client import MT5BrokerClient, MT5Credentials, MT5OrderRequest
 from .news_calendar import active_ftmo_news_window, active_news_blackout, news_calendar_is_fresh, should_notify_news
 from .price_action import detect_and_store_price_action_patterns
@@ -420,6 +424,8 @@ def refresh_account_execution_control(
             open_positions, pending_orders = client.bot_order_counts(broker_symbol, magic=env.mt5_magic)
         except AttributeError:
             pass
+        except RuntimeError:
+            open_positions = pending_orders = -1
     conn.execute(
         """
         INSERT OR IGNORE INTO account_execution_controls (
@@ -1221,6 +1227,8 @@ def run_live_iteration(config: AppConfig, env: RuntimeEnv, client: MT5BrokerClie
             if ftmo_news_guard is None:
                 from .line_reaction_worker import process_line_reactions
                 process_line_reactions(conn, config, env, client, broker_symbol, now)
+                from .m15_recovery_worker import process_m15_recovery
+                process_m15_recovery(conn, config, env, client, broker_symbol, now)
             if ftmo_news_guard is None:
                 manage_open_trade_partial_take_profit(conn, config, env, client, broker_symbol)
             elif ftmo_news_guard["phase"] == "prepare":
@@ -2720,6 +2728,8 @@ def process_manual_ai_plans(
             open_bot_positions, _pending_bot_orders = client.bot_order_counts(broker_symbol, magic=env.mt5_magic)
         except AttributeError:
             open_bot_positions = 0
+        except RuntimeError:
+            continue
         if open_bot_positions >= env.max_open_positions_per_symbol:
             # Pending limits are plans, not live risk yet. Capacity only gates
             # already-filled positions; this allows the trader to stage
@@ -2913,10 +2923,14 @@ def maybe_execute_candidates(
     try:
         line_signal = candidate["metadata"]["line_signal"] if candidate.get("playbook") == "line_reaction_v1" else None
         pricing_plan = build_execution_pricing_plan(client, broker_symbol, candidate, env.max_entry_drift_price)
+        if candidate.get("playbook") == M15_RECOVERY_PLAYBOOK:
+            persist_recovery_limit(conn, candidate)
         if line_signal is not None:
             from .line_reaction_worker import persist_max_sl_limit
             if not persist_max_sl_limit(conn, candidate["id"], line_signal, candidate["metadata"]["line_signal"]):
                 return
+    except RecoveryPricingError:
+        raise
     except Exception as exc:
         queue_alert(
             conn,
@@ -3516,6 +3530,24 @@ def build_execution_pricing_plan(
             drift=current_price-signal_entry, adverse_drift=0, drift_action="line_reaction_geometry",
         )
 
+    if candidate.get("playbook") == M15_RECOVERY_PLAYBOOK:
+        from .line_reaction_worker import line_broker_tick_size
+        from .m15_recovery import price_recovery
+
+        setup = candidate["metadata"]["recovery_setup"]
+        spread = client.get_current_spread(broker_symbol) if side == "sell" and setup["signal"]["recovery_side"] == "same" else 0
+        levels = price_recovery(
+            candidate["id"], setup, current_price, spread=spread, tick_size=line_broker_tick_size(client, broker_symbol),
+        )
+        candidate.update(levels)
+        return ExecutionPricingPlan(
+            order_type=levels["metadata"]["order_type"], entry_price=levels["entry"],
+            stop_loss=levels["stop_loss"], take_profit=levels["take_profit"],
+            expires_at=levels["expires_at"], current_price=current_price,
+            signal_entry=signal_entry, signal_stop_loss=signal_stop, signal_take_profit=signal_take_profit,
+            drift=current_price-signal_entry, adverse_drift=0, drift_action="m15_recovery_geometry",
+        )
+
     direction_sign = 1.0 if direction == "long" else -1.0
     drift = (current_price - signal_entry) * direction_sign
     adverse_drift = max(drift, 0.0)
@@ -3676,6 +3708,12 @@ def execute_candidate(
                 or live_candidate_already_executed(conn, str(candidate["id"]), account_label=env.account_label)):
             conn.rollback()
             return
+    if candidate.get("playbook") == M15_RECOVERY_PLAYBOOK:
+        conn.execute("BEGIN IMMEDIATE")
+        if (not recovery_execution_is_current(conn, candidate["id"], env.account_label, config.symbol, datetime.now(UTC))
+                or live_candidate_already_executed(conn, candidate["id"], account_label=env.account_label)):
+            conn.rollback()
+            return
     # ── Persist intent BEFORE calling MT5 (Bug #4 guard against double-execution).
     # status='pending' blocks live_candidate_already_executed on the next poll even
     # if the process crashes between MT5 call and the post-execution DB commit.
@@ -3746,6 +3784,7 @@ def execute_candidate(
     # live_candidate_already_executed will return True and prevent duplicate orders.
     conn.commit()
 
+    broker_send_started = False
     try:
         # Recheck immediately before MT5 to close the race with the dashboard switch.
         if not account_execution_is_enabled(conn, env):
@@ -3791,6 +3830,26 @@ def execute_candidate(
         if candidate.get("playbook") == "line_reaction_v1" and exec_order_type == "market":
             if env.max_spread_price > 0 and client.get_current_spread(broker_symbol) > env.max_spread_price:
                 raise ValueError("Line Reaction market spread exceeds MAX_SPREAD_PRICE")
+        if candidate.get("playbook") == M15_RECOVERY_PLAYBOOK:
+            if not recovery_execution_is_current(conn, candidate["id"], env.account_label, config.symbol, datetime.now(UTC)):
+                raise ValueError("M15 Recovery stopped or expired before execution")
+            if datetime.fromisoformat(candidate["expires_at"]) <= datetime.now(UTC):
+                raise ValueError("M15 Recovery order expired before execution")
+            if env.max_spread_price > 0 and client.get_current_spread(broker_symbol) > env.max_spread_price:
+                raise ValueError("M15 Recovery spread exceeds MAX_SPREAD_PRICE")
+            sign = 1 if side == "buy" else -1
+            quote_entry = client.current_price_for_side(broker_symbol, side)
+            if exec_order_type == "market":
+                metadata = candidate["metadata"]
+                validate_line_market_stop(
+                    quote_entry, exec_stop, sign, float(metadata["line_signal"]["max_distance"]),
+                    float(metadata["stop_distance_floor"]["minimum"]),
+                )
+                if (quote_entry - exec_entry) * sign > 1e-8:
+                    raise ValueError("M15 Recovery market quote moved beyond the entry used to size risk")
+                approved_market_quote = quote_entry
+            elif (quote_entry - exec_entry) * sign <= 0:
+                raise ValueError("M15 Recovery Limit price already reached before sending")
         mt5_request = MT5OrderRequest(
             broker_symbol=broker_symbol,
             side=side,
@@ -3803,6 +3862,7 @@ def execute_candidate(
             expires_at=pricing_plan.expires_at if pricing_plan else None,
             approved_market_quote=approved_market_quote,
         )
+        broker_send_started = True
         if exec_order_type == "limit":
             result = client.place_limit_order(mt5_request)
         else:
@@ -3936,13 +3996,14 @@ def execute_candidate(
         )
         return {"trade_idea_id": idea_id, "execution_request_id": request_id, "trade_order_id": order_id}
     except Exception as exc:
+        failure_status = "reconciliation_required" if broker_send_started and candidate.get("playbook") == M15_RECOVERY_PLAYBOOK else "failed"
         conn.execute(
             """
             UPDATE execution_requests
-            SET status = 'failed', failure_reason = ?, updated_at = ?
+            SET status = ?, failure_reason = ?, updated_at = ?
             WHERE id = ?
             """,
-            (str(exc)[:1000], utc_now_iso(), request_id),
+            (failure_status, str(exc)[:1000], utc_now_iso(), request_id),
         )
         conn.commit()
         queue_alert(

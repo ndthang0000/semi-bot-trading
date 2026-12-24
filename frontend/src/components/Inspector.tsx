@@ -1,4 +1,5 @@
 import { LineReactionPanel } from "./inspector/LineReactionPanel";
+import { M15RecoveryPanel } from "./inspector/M15RecoveryPanel";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Copy, History, Layers, Maximize2, Minimize2, MousePointer2, Sigma, Target } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -27,6 +28,7 @@ type InspectorProps = {
   accountLabels?: string[];
   payload: ChartPayload | undefined;
   onZoneUpdated: () => void;
+  isReplay?: boolean;
 };
 
 type ToastMessage = {
@@ -37,7 +39,7 @@ type ToastMessage = {
 
 const TRADE_FILTER_STORAGE_KEY = "semi-bot-trade-history-filters";
 
-export function Inspector({ accountLabels = [], payload, onZoneUpdated, analystPanel }: InspectorProps) {
+export function Inspector({ accountLabels = [], payload, onZoneUpdated, analystPanel, isReplay }: InspectorProps) {
   const selected = useChartStore((state) => state.selected);
   const requestedTab = useChartStore((state) => state.inspectorTab);
   const setActiveTab = useChartStore((state) => state.setInspectorTab);
@@ -171,6 +173,7 @@ export function Inspector({ accountLabels = [], payload, onZoneUpdated, analystP
           symbol={symbol}
           showPriceAreas={showZones}
           showReactionLines={lineReactionSelected && !payload?.replay}
+          showM15Recovery={selectedPlaybooks.includes("m15_recovery_v1") && !isReplay && !payload?.replay}
         />
       ) : activeTab === "setups" ? (
         <SetupsPanel candidates={setupCandidates} m15Triggers={payload?.layers.m15_triggers ?? []} zones={zones} onChanged={onZoneUpdated} showToast={showToast} />
@@ -566,6 +569,7 @@ function ZonesTab({
   symbol,
   showPriceAreas,
   showReactionLines,
+  showM15Recovery,
 }: {
   selected: ReturnType<typeof useChartStore.getState>["selected"];
   visibleZones: PriceZone[];
@@ -578,11 +582,13 @@ function ZonesTab({
   symbol: string;
   showPriceAreas: boolean;
   showReactionLines: boolean;
+  showM15Recovery: boolean;
 }) {
   const [isImportOpen, setIsImportOpen] = useState(false);
   const swingId = selected?.kind === "structure" && readSwingType(selected.entity) ? selected.entity.id : null;
   return (
     <div className="min-h-0 overflow-y-auto overscroll-contain">
+      {showM15Recovery && <M15RecoveryPanel />}
       {isImportOpen ? (
         <ZoneImportModal
           onClose={() => setIsImportOpen(false)}
@@ -1552,6 +1558,7 @@ function playbookLabel(value: string): string {
   if (value === "sr_breakout_v1") return "SR Breakout V1";
   if (value === "zone_reaction_v2") return "Zone Reaction V2";
   if (value === "line_reaction_v1") return "Line Reaction V1";
+  if (value === "m15_recovery_v1") return "M15 Recovery";
   if (value === "h1_impulse_retest_v1") return "H1 Impulse Retest V1";
   return value
     .split("_")

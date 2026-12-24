@@ -368,8 +368,10 @@ class MT5BrokerClient:
 
     def bot_order_counts(self, broker_symbol: str, *, magic: int) -> tuple[int, int]:
         """Return (open positions, pending orders) owned by this bot."""
-        positions = self.mt5.positions_get(symbol=broker_symbol) or []
-        orders = self.mt5.orders_get(symbol=broker_symbol) or []
+        positions = self.mt5.positions_get(symbol=broker_symbol)
+        orders = self.mt5.orders_get(symbol=broker_symbol)
+        if positions is None or orders is None:
+            raise RuntimeError("MT5 exposure query unavailable")
         return (
             sum(1 for position in positions if int(getattr(position, "magic", 0) or 0) == magic),
             sum(1 for order in orders if int(getattr(order, "magic", 0) or 0) == magic),

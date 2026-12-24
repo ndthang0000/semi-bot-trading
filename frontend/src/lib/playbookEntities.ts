@@ -20,6 +20,7 @@ export const playbookAddEntityKinds: Record<PlaybookKey, AddEntityMenuKind[]> = 
   liquidity_sweep_reclaim_v1: ["buy_side_liquidity", "sell_side_liquidity"],
   h1_impulse_retest_v1: [],
   line_reaction_v1: ["line_buy", "line_sell"],
+  m15_recovery_v1: [],
 };
 
 /** Multiple selected playbooks expose the union of their valid entity types. */

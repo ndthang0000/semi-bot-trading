@@ -6,7 +6,7 @@ import type { PriceZone } from "../types";
 describe("playbook-controlled chart layers", () => {
   it("enables Line Reaction and Quick Order", () => {
     expect(defaultSelectedPlaybooks).toEqual(["line_reaction_v1"]);
-    expect(Array.from(enabledPlaybookKeys)).toEqual(["line_reaction_v1", "quick_order_v1"]);
+    expect(Array.from(enabledPlaybookKeys)).toEqual(["line_reaction_v1", "quick_order_v1", "m15_recovery_v1"]);
   });
 
   it("shows Quick Order trades without forcing strategy layers", () => {

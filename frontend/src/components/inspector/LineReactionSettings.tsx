@@ -54,12 +54,13 @@ export function RecoveryDirectionSwitch({ config, setConfig, direction, disabled
   </fieldset>;
 }
 
-export function LineReactionSettings({ config, setConfig, sessions, showToast, practice = false }: {
+export function LineReactionSettings({ config, setConfig, sessions, showToast, practice = false, recoveryEntryMode }: {
   config: Config;
   setConfig: Dispatch<SetStateAction<Config>>;
   sessions: LineSession[];
   showToast: (kind: "success" | "error", text: string) => void;
   practice?: boolean;
+  recoveryEntryMode?: "auto" | "market" | "limit";
 }) {
   const opposite = config.recovery_side === "opposite";
   const both = config.recovery_side === "both";
@@ -162,11 +163,15 @@ export function LineReactionSettings({ config, setConfig, sessions, showToast, p
           {field("stop_buffer_atr", "Buffer ATR M15")}
           {field("max_stop_h1_atr", "Max SL / ATR H1")}
           <p className="col-span-2 text-[10px] text-slate-400">Min SL · {config.min_stop_h1_atr ?? 0.618} × ATR H1</p>
-          {field("limit_offset", "Trả giá từ close")}
-          {field("limit_ttl_minutes", "Limit TTL (phút)")}
+          </>}
+          {((!opposite && recoveryEntryMode !== "market") || recoveryEntryMode === "limit") && <>
+            {field("limit_offset", "Trả giá từ close")}
+            {field("limit_ttl_minutes", "Limit TTL (phút)")}
           </>}
         </div>
-        {!opposite && <p className="text-[10px] text-slate-500">{config.recovery_mode !== "average_body" ? "Price: Dis = 0 ưu tiên Market; Dis > 0 đặt Limit." : "Average body: từ 3x recovery, bot tự tính mức trả giá. Dis là mức tối thiểu."} Nếu khoảng SL vượt Max SL, bot chờ giá hồi bằng Limit.</p>}
+        {!opposite && (recoveryEntryMode === "market"
+          ? <p className="text-[10px] text-slate-500">Bỏ qua tín hiệu nếu khoảng SL vượt Max SL.</p>
+          : <p className="text-[10px] text-slate-500">{recoveryEntryMode === "limit" ? "Limit cần mức trả giá lớn hơn 0." : config.recovery_mode !== "average_body" ? "Price: Dis = 0 ưu tiên Market; Dis > 0 đặt Limit." : "Average body: từ 3x recovery, bot tự tính mức trả giá. Dis là mức tối thiểu."} Nếu khoảng SL vượt Max SL, bot chờ giá hồi bằng Limit.</p>)}
         {!opposite && <label className="grid gap-1 text-xs">{both ? "TP tối đa · Recovery cùng hướng" : "TP tối đa"}<select className="bg-ink-950 p-2"
           value={config.risk_reward} onChange={event => setConfig({ ...config, risk_reward: Number(event.target.value) })}>
           <option value="1.5">1,5R</option><option value="2">2R</option><option value="2.5">2,5R</option><option value="3">3R</option></select></label>}

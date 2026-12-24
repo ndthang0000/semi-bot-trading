@@ -145,7 +145,20 @@ def dt(value):
     return parsed.astimezone(timezone.utc)
 
 
-def evaluate_line(line, candles, atr, h1_atr, now):
+def recovery_measure(candles, cfg):
+    up = close_extreme_recovery_metrics(candles, "long", cfg.body_period, cfg.recovery_ratio)
+    down = close_extreme_recovery_metrics(candles, "short", cfg.body_period, cfg.recovery_ratio)
+    session = session_name(candles[-1]["time"]) if cfg.recovery_mode == "session_price" else None
+    threshold = cfg.recovery_price_by_session.get(session) if session else (
+        cfg.recovery_price if cfg.recovery_mode == "price" else None
+    )
+    up_passed, down_passed = (up.passed, down.passed) if threshold is None else (
+        up.size >= threshold, down.size >= threshold
+    )
+    return up, down, session, threshold, up_passed, down_passed
+
+
+def evaluate_line(line, candles, atr, h1_atr, now, *, require_line=True):
     cfg = LineConfig.model_validate(line["config"])
     if not candles or not all(math.isfinite(x) and x > 0 for x in (atr, h1_atr)):
         return None
@@ -158,10 +171,10 @@ def evaluate_line(line, candles, atr, h1_atr, now):
     # Never execute an old candle after restart or an extended entry gate.
     if now >= closed + timedelta(minutes=15):
         return None
-    if not candle["low"] <= line["price"] <= candle["high"]:
+    if require_line and not candle["low"] <= line["price"] <= candle["high"]:
         return None
     body = candle["close"] - candle["open"]
-    if body == 0 or body * (candle["close"] - line["price"]) <= 0:
+    if body == 0 or (require_line and body * (candle["close"] - line["price"]) <= 0):
         return None
     recovery_direction = "long" if body > 0 else "short"
     recovery_side = "same" if recovery_direction == line["direction"] else "opposite"
@@ -172,25 +185,9 @@ def evaluate_line(line, candles, atr, h1_atr, now):
     if len(candles) <= lookback_bars:
         return None
     sign = 1 if recovery_direction == "long" else -1
-    up = close_extreme_recovery_metrics(candles, "long", cfg.body_period, cfg.recovery_ratio)
-    down = close_extreme_recovery_metrics(candles, "short", cfg.body_period, cfg.recovery_ratio)
-    # Both ends use the shared baseline and threshold, including equality.
-    recovery_session = None
-    recovery_price_threshold = None
-    if cfg.recovery_mode == "session_price":
-        recovery_session = session_name(candle["time"])
-        if recovery_session not in cfg.trade_sessions:
-            return None
-        recovery_price_threshold = cfg.recovery_price_by_session.get(recovery_session)
-        if recovery_price_threshold is None:
-            return None
-    elif cfg.recovery_mode == "price":
-        recovery_price_threshold = cfg.recovery_price
-    if recovery_price_threshold is not None:
-        up_passed = up.size >= recovery_price_threshold
-        down_passed = down.size >= recovery_price_threshold
-    else:
-        up_passed, down_passed = up.passed, down.passed
+    up, down, recovery_session, recovery_price_threshold, up_passed, down_passed = recovery_measure(candles, cfg)
+    if recovery_session and (recovery_session not in cfg.trade_sessions or recovery_price_threshold is None):
+        return None
     if (up_passed and down_passed) or not (up_passed if sign == 1 else down_passed):
         return None
     signal = {
@@ -302,7 +299,7 @@ def validate_line_market_stop(quote: float, stop: float, sign: int, max_distance
         )
 
 
-def price_line(line, signal, broker_price, wave_metrics=None, *, stop_quote_offset=0.0, tick_size=0.0):
+def price_line(line, signal, broker_price, wave_metrics=None, *, stop_quote_offset=0.0, tick_size=0.0, entry_mode="auto"):
     cfg = LineConfig.model_validate(line["config"])
     h1_atr = signal.get("h1_atr")
     if h1_atr is None or not math.isfinite(h1_atr) or h1_atr <= 0:
@@ -314,7 +311,7 @@ def price_line(line, signal, broker_price, wave_metrics=None, *, stop_quote_offs
         expected_direction = "short" if line["direction"] == "long" else "long"
         if signal.get("recovery_direction") != expected_direction:
             raise ValueError("Opposite recovery requires a new M15 signal")
-        return _price_opposite_recovery_market(line, signal, cfg, broker_price, h1_atr, tick_size)
+        return _price_opposite_recovery(line, signal, cfg, broker_price, h1_atr, tick_size, entry_mode)
     sign = 1 if line["direction"] == "long" else -1
     structural = signal["structural_stop"]
     cap = cfg.max_stop_h1_atr * h1_atr
@@ -325,6 +322,10 @@ def price_line(line, signal, broker_price, wave_metrics=None, *, stop_quote_offs
     if distance <= 0:
         raise ValueError("Broker price has crossed structural invalidation")
     discount = _entry_discount_plan(cfg, signal, line["direction"])
+    if entry_mode == "market":
+        discount.update(source="market", effective_offset=0)
+    if entry_mode == "limit" and discount["effective_offset"] <= 0:
+        raise ValueError("Limit requires a positive entry discount")
     cap_limit = signal.get("max_sl_limit")
     if cap_limit is not None:
         kind, entry = "limit", cap_limit
@@ -345,6 +346,8 @@ def price_line(line, signal, broker_price, wave_metrics=None, *, stop_quote_offs
     natural_distance = sign * (entry - quoted_structural_stop)
     needs_retracement = natural_distance > cap + LINE_MARKET_DISTANCE_EPSILON
     if needs_retracement:
+        if entry_mode == "market":
+            raise ValueError("Market entry exceeds Max SL")
         entry = _round_to_tick(quoted_structural_stop + sign * cap, tick_size, up=sign < 0)
         if sign * (broker_price - entry) <= 0 or sign * (entry - structural) <= 0:
             raise ValueError("Max SL requires an invalid retracement limit")
@@ -406,9 +409,15 @@ def price_line(line, signal, broker_price, wave_metrics=None, *, stop_quote_offs
     }
 
 
-def _price_opposite_recovery_market(line, signal, cfg, entry, h1_atr, tick_size):
+def _price_opposite_recovery(line, signal, cfg, quote, h1_atr, tick_size, entry_mode):
     direction = line["direction"]
     sign = 1 if direction == "long" else -1
+    order_type = "limit" if entry_mode == "limit" else "market"
+    entry = quote
+    if order_type == "limit":
+        entry = _round_to_tick(signal["reference_price"] - sign * cfg.limit_offset, tick_size, up=sign < 0)
+        if cfg.limit_offset <= 0 or sign * (quote - entry) <= 0:
+            raise ValueError("Discount Limit is no longer on the valid side of broker price")
     if not math.isfinite(entry) or entry <= 0:
         raise ValueError("Line is missing a valid Market quote")
     # Round toward the entry so the stop stays within the H1 ATR risk cap.
@@ -418,12 +427,13 @@ def _price_opposite_recovery_market(line, signal, cfg, entry, h1_atr, tick_size)
     target = _round_to_tick(entry + sign * distance * cfg.reverse_risk_reward, tick_size, up=sign > 0)
     if min(stop, target) <= 0:
         raise ValueError("Line has a non-positive SL or TP")
-    expiry = min(dt(line["expires_at"]), dt(signal["signal_close_time"]) + timedelta(minutes=15))
+    ttl = cfg.limit_ttl_minutes if order_type == "limit" else 15
+    expiry = min(dt(line["expires_at"]), dt(signal["signal_close_time"]) + timedelta(minutes=ttl))
     return {
         "entry": entry, "stop_loss": stop, "take_profit": [target],
         "risk_reward": sign * (target - entry) / distance, "expires_at": expiry.isoformat(),
         "metadata": {
-            "order_type": "market", "entry_model": "line_reaction_opposite_recovery_market",
+            "order_type": order_type, "entry_model": f"line_reaction_opposite_recovery_{order_type}",
             "line_id": line["id"], "line_price": line["price"],
             "line_signal": signal, "line_config": cfg.model_dump(),
             "recovery_direction": signal["recovery_direction"], "execution_direction": direction,

@@ -3458,6 +3458,8 @@ def create_app(config_path: Path | str = DEFAULT_CONFIG_PATH, env_path: Path | s
 
     from .line_reaction_api import register_line_routes
     register_line_routes(app, config, require_auth)
+    from .m15_recovery_api import register_recovery_routes
+    register_recovery_routes(app, config, require_auth)
     agent_token = os.environ.get("LINE_REACTION_AGENT_TOKEN", "").strip()
     agent_account = os.environ.get("LINE_REACTION_AGENT_ACCOUNT", "").strip()
     if agent_token or agent_account:

@@ -1173,6 +1173,7 @@ const PLAYBOOK_ITEMS: Array<{ key: PlaybookKey; label: string; disabled?: boolea
   { key: "liquidity_sweep_reclaim_v1", label: "Liquidity Sweep V1", disabled: !enabledPlaybookKeys.has("liquidity_sweep_reclaim_v1") },
   { key: "h1_impulse_retest_v1", label: "H1 Impulse Retest V1", disabled: !enabledPlaybookKeys.has("h1_impulse_retest_v1") },
   { key: "line_reaction_v1", label: "Line Reaction V1", disabled: !enabledPlaybookKeys.has("line_reaction_v1") },
+  { key: "m15_recovery_v1", label: "M15 Recovery", disabled: !enabledPlaybookKeys.has("m15_recovery_v1") },
 ];
 
 const ADD_ENTITY_OPTIONS: Array<{ kind: AddEntityKind; label: string }> = [
