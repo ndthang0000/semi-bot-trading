@@ -27,7 +27,7 @@ DEFAULT_LINE_TRADE_SESSIONS = tuple(DEFAULT_SESSION_RECOVERY_PRICES)
 
 class LineConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    recovery_side: Literal["same", "opposite"] = "same"
+    recovery_side: Literal["same", "opposite", "both"] = "same"
     reverse_risk_reward: Literal[1.5, 2.0, 2.5, 3.0] = 2.0
     recovery_ratio: float = Field(default=2.0, ge=1, le=10)
     recovery_mode: Literal["average_body", "price", "session_price"] = "average_body"
@@ -97,12 +97,12 @@ class LineConfig(BaseModel):
         return unique
 
     def validate_stop_limits(self) -> None:
-        if self.recovery_side == "same" and self.max_stop_h1_atr < self.min_stop_h1_atr:
+        if self.recovery_side != "opposite" and self.max_stop_h1_atr < self.min_stop_h1_atr:
             raise ValueError("Line Max SL is below Min SL")
 
     @property
     def uses_wave_target(self) -> bool:
-        return self.recovery_side == "same" and self.target_mode != "fixed_rr"
+        return self.recovery_side != "opposite" and self.target_mode != "fixed_rr"
 
 
 class LineCreate(BaseModel):
@@ -147,9 +147,7 @@ def dt(value):
 
 def evaluate_line(line, candles, atr, h1_atr, now):
     cfg = LineConfig.model_validate(line["config"])
-    opposite = cfg.recovery_side == "opposite"
-    lookback_bars = STOP_LOOKBACK_BARS if not opposite and cfg.stop_mode == "prior_m15_extreme" else 0
-    if len(candles) <= lookback_bars or not all(math.isfinite(x) and x > 0 for x in (atr, h1_atr)):
+    if not candles or not all(math.isfinite(x) and x > 0 for x in (atr, h1_atr)):
         return None
     candle = candles[-1]
     opened = dt(candle["time"])
@@ -162,11 +160,18 @@ def evaluate_line(line, candles, atr, h1_atr, now):
         return None
     if not candle["low"] <= line["price"] <= candle["high"]:
         return None
-    sign = 1 if line["direction"] == "long" else -1
-    if opposite:
-        sign = -sign
-    if sign * (candle["close"] - candle["open"]) <= 0 or sign * (candle["close"] - line["price"]) <= 0:
+    body = candle["close"] - candle["open"]
+    if body == 0 or body * (candle["close"] - line["price"]) <= 0:
         return None
+    recovery_direction = "long" if body > 0 else "short"
+    recovery_side = "same" if recovery_direction == line["direction"] else "opposite"
+    if cfg.recovery_side not in (recovery_side, "both"):
+        return None
+    opposite = recovery_side == "opposite"
+    lookback_bars = STOP_LOOKBACK_BARS if not opposite and cfg.stop_mode == "prior_m15_extreme" else 0
+    if len(candles) <= lookback_bars:
+        return None
+    sign = 1 if recovery_direction == "long" else -1
     up = close_extreme_recovery_metrics(candles, "long", cfg.body_period, cfg.recovery_ratio)
     down = close_extreme_recovery_metrics(candles, "short", cfg.body_period, cfg.recovery_ratio)
     # Both ends use the shared baseline and threshold, including equality.
@@ -195,13 +200,13 @@ def evaluate_line(line, candles, atr, h1_atr, now):
         "recovery_long_size": up.size, "recovery_short_size": down.size,
         "recovery_average_body": up.average_body,
         "recovery_mode": cfg.recovery_mode,
+        "recovery_side": recovery_side, "recovery_direction": recovery_direction,
         "recovery_session": recovery_session,
         "recovery_price_threshold": recovery_price_threshold,
     }
     if opposite:
         return {
             **signal,
-            "recovery_side": "opposite", "recovery_direction": "long" if sign == 1 else "short",
             "max_distance": h1_atr,
         }
     anchor_candles = candles[-(lookback_bars + 1):-1] if lookback_bars else [candle]
@@ -302,8 +307,12 @@ def price_line(line, signal, broker_price, wave_metrics=None, *, stop_quote_offs
     h1_atr = signal.get("h1_atr")
     if h1_atr is None or not math.isfinite(h1_atr) or h1_atr <= 0:
         raise ValueError("Line signal is missing a valid H1 ATR")
-    if cfg.recovery_side == "opposite":
-        if signal.get("recovery_side") != "opposite" or signal.get("recovery_direction") == line["direction"]:
+    recovery_side = signal.get("recovery_side", "same")
+    if recovery_side not in ("same", "opposite") or cfg.recovery_side not in (recovery_side, "both"):
+        raise ValueError("Line recovery configuration requires a new M15 signal")
+    if recovery_side == "opposite":
+        expected_direction = "short" if line["direction"] == "long" else "long"
+        if signal.get("recovery_direction") != expected_direction:
             raise ValueError("Opposite recovery requires a new M15 signal")
         return _price_opposite_recovery_market(line, signal, cfg, broker_price, h1_atr, tick_size)
     sign = 1 if line["direction"] == "long" else -1

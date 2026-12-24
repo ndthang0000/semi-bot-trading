@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { compactTime, price } from "../../lib/time";
+import { lineRecoveryAppearance } from "../../store/lineReactionStore";
 import type { ReplayLine, TradeOrder } from "../../types";
 
 export interface ReplayLineBox {
@@ -46,7 +47,10 @@ export function ReplayLineLayer({ boxes, lines, symbolRunId, selectedTrade, trad
       {boxes.map(({ line, x, y, width }) => {
         const active = selected?.id === line.id;
         const ended = line.ended_at !== null;
-        const color = line.direction === "long" ? "border-emerald-400 text-emerald-200" : "border-rose-400 text-rose-200";
+        const isBuy = line.direction === "long";
+        const recovery = line.config ? lineRecoveryAppearance(line.direction, line.config.recovery_side) : null;
+        const lineColor = isBuy ? "border-emerald-400" : "border-rose-400";
+        const textColor = recovery?.textColor ?? (isBuy ? "text-emerald-200" : "text-rose-200");
         return (
           <button
             key={line.id}
@@ -64,9 +68,10 @@ export function ReplayLineLayer({ boxes, lines, symbolRunId, selectedTrade, trad
               onSelectLine?.(line.id);
             }}
           >
-            <span className={`absolute inset-x-0 top-1/2 border-t ${ended ? "border-dashed" : ""} ${color}`} />
-            <span className={`absolute right-0 top-1/2 -translate-y-full whitespace-nowrap rounded bg-ink-950/90 px-1 text-[10px] ${color}`}>
+            <span className={`absolute inset-x-0 top-1/2 border-t ${ended ? "border-dashed" : ""} ${lineColor}`} />
+            <span className={`absolute right-0 top-1/2 -translate-y-full whitespace-nowrap rounded bg-ink-950/90 px-1 text-[10px] ${textColor}`}>
               {line.fibonacci ? `Fib ${line.fibonacci.ratio} · ` : ""}{price(line.price)} · {line.state}
+              {recovery && ` · ${recovery.label}`}
             </span>
           </button>
         );
@@ -86,7 +91,8 @@ export function ReplayLineLayer({ boxes, lines, symbolRunId, selectedTrade, trad
           <ol className="mt-2 grid gap-1">
             {selected.events.map((event, index) => {
               const signal = event.signal;
-              const recovery = selected.direction === "long" ? signal?.recovery_long_size : signal?.recovery_short_size;
+              const recoveryDirection = signal?.recovery_direction ?? selected.direction;
+              const recovery = recoveryDirection === "long" ? signal?.recovery_long_size : signal?.recovery_short_size;
               return (
                 <li key={`${event.at}-${index}`}>
                   <span className="text-slate-400">{compactTime(event.at)} UTC</span> · {EVENT_LABELS[event.event] ?? event.event}

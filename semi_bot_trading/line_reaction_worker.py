@@ -218,10 +218,9 @@ def _detect_line_signal(conn, config, line, now: datetime) -> dict[str, Any] | N
         conn, config.symbol, "M15", line["config"]["body_period"] + 15, end=now.isoformat(),
     )
     candles = [candle for candle in candles if dt(candle["time"]) + timedelta(minutes=15) <= now]
-    opposite = line["config"].get("recovery_side") == "opposite"
-    if opposite and not candles:
+    if not candles:
         return None
-    h1_cutoff = dt(candles[-1]["time"]) + timedelta(minutes=15) if opposite else now
+    h1_cutoff = dt(candles[-1]["time"]) + timedelta(minutes=15)
     h1_candles = load_chart_candles(conn, config.symbol, "H1", 500, end=h1_cutoff.isoformat())
     h1_candles = [candle for candle in h1_candles if dt(candle["time"]) + timedelta(hours=1) <= h1_cutoff]
     atr = latest_atr(chart_candles_to_slices(candles), 14)
@@ -229,7 +228,7 @@ def _detect_line_signal(conn, config, line, now: datetime) -> dict[str, Any] | N
     if atr is None or h1_atr is None:
         return None
     signal = evaluate_line(line, candles, atr, h1_atr, now)
-    if signal is None or opposite:
+    if signal is None or signal["recovery_side"] == "opposite":
         return signal
     signal["wave_metrics"] = build_wave_metrics(
         load_chart_structure(

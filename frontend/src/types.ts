@@ -502,6 +502,7 @@ export type ReplayLineEvent = {
   signal?: {
     signal_time: string;
     reference_price: number;
+    recovery_direction?: "long" | "short";
     recovery_long_size?: number;
     recovery_short_size?: number;
     recovery_price_threshold?: number | null;

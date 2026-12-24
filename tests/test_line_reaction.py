@@ -49,6 +49,28 @@ class TestLineReaction(unittest.TestCase):
                     {**self.line, "direction": recovery}, self.candles, 2, 5, self.now,
                 ))
 
+    def test_both_recoveries_use_the_matching_pricing_branch(self):
+        self.line["config"].update(recovery_side="both", limit_offset=1, risk_reward=3)
+        for line_direction in ("long", "short"):
+            for recovery_direction, close, high, low in (("long", 103, 103.5, 99), ("short", 97, 101, 96.5)):
+                with self.subTest(line=line_direction, recovery=recovery_direction):
+                    self.line["direction"] = line_direction
+                    self.candles[-1].update(close=close, high=high, low=low)
+                    signal = self.signal()
+                    same = line_direction == recovery_direction
+                    self.assertEqual("same" if same else "opposite", signal["recovery_side"])
+                    self.assertEqual(recovery_direction, signal["recovery_direction"])
+                    levels = price_line(self.line, signal, close, tick_size=0.01)
+                    self.assertEqual("limit" if same else "market", levels["metadata"]["order_type"])
+                    self.assertAlmostEqual(3 if same else 2, levels["risk_reward"])
+                    stop = levels["stop_loss"]
+                    self.assertEqual(line_direction == "long", stop < levels["entry"])
+                    if not same:
+                        self.assertEqual(5, abs(close - stop))
+
+        self.candles[-1].update(open=100, close=103, high=105, low=99)
+        self.assertIsNone(self.signal())
+
     def test_price_recovery_threshold_and_manual_only_discount(self):
         # Backend fallback stays legacy-safe; the UI sends Price explicitly for new Lines.
         self.assertEqual("average_body", LineConfig().recovery_mode)

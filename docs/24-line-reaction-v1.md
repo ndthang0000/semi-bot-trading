@@ -100,6 +100,11 @@ target defaults to 2R and uses the rounded stop distance. Opposite recovery
 has its own R:R setting and uses a fixed R target. The journal shows both
 the recovery direction and the executed side.
 
+Both accepts either M15 recovery direction. A qualifying candle uses the same
+entry and exit rules as the corresponding single-direction setting. The Line
+keeps its BUY or SELL side, and its signal records which recovery triggered it.
+The single-ended recovery rule still rejects candles that pass both thresholds.
+
 M15 closed candles only. Candle close > armed_at; the candle forming when the
 Line is armed may qualify, but only after it closes. Candles closed before or
 exactly at Arm are never eligible, even if still fresh or inside the drawn span.

@@ -70,8 +70,8 @@ it("saving a drawn line creates an inert draft and requires a separate arm actio
 
   const priceBox = container.querySelector('section[aria-label="Giá Line"]');
   const recoveryOptions = Array.from(priceBox?.querySelectorAll<HTMLInputElement>('input[type="radio"]') ?? []);
-  expect(recoveryOptions.map(option => option.labels?.[0]?.textContent)).toEqual(["Recovery Long", "Recovery Short"]);
-  const [recoveryLong, recoveryShort] = recoveryOptions;
+  expect(recoveryOptions.map(option => option.labels?.[0]?.textContent)).toEqual(["Recovery Long", "Recovery Short", "Both"]);
+  const [recoveryLong, recoveryShort, recoveryBoth] = recoveryOptions;
   expect(recoveryLong.checked).toBe(true);
   await act(async () => recoveryShort.click());
   expect(recoveryShort.checked).toBe(true);
@@ -79,6 +79,11 @@ it("saving a drawn line creates an inert draft and requires a separate arm actio
   await act(async () => save?.click());
   const lastPatch = vi.mocked(authFetch).mock.calls.filter(([, options]) => options?.method === "PATCH").at(-1);
   expect(JSON.parse(String(lastPatch?.[1]?.body)).config.recovery_side).toBe("opposite");
+  await act(async () => recoveryBoth.click());
+  expect(recoveryBoth.checked).toBe(true);
+  await act(async () => save?.click());
+  const bothPatch = vi.mocked(authFetch).mock.calls.filter(([, options]) => options?.method === "PATCH").at(-1);
+  expect(JSON.parse(String(bothPatch?.[1]?.body))).toMatchObject({ direction: "long", config: { recovery_side: "both" } });
   expect(useLineReactionStore.getState().plans[0]?.direction).toBe("long");
 });
 

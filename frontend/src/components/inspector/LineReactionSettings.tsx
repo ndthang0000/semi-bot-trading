@@ -29,18 +29,20 @@ export function RecoveryDirectionSwitch({ config, setConfig, direction, disabled
 }) {
   const groupName = useId();
   const opposite = config.recovery_side === "opposite";
+  const both = config.recovery_side === "both";
   const isBuy = direction === "long";
-  const waitsForLong = isBuy !== opposite;
+  const activeRecovery = both ? "both" : isBuy !== opposite ? "long" : "short";
 
   return <fieldset disabled={disabled} className="mt-3 min-w-0 disabled:opacity-60">
     <legend className="mb-1.5 text-xs font-medium text-slate-300">Recovery M15 cần chờ</legend>
-    <div className="grid grid-cols-2 gap-1 rounded-md border border-ink-700 bg-ink-950 p-1">
+    <div className="grid grid-cols-3 gap-1 rounded-md border border-ink-700 bg-ink-950 p-1">
       {([
-        { label: "Recovery Long", isLong: true, colors: "peer-checked:border-emerald-400/50 peer-checked:bg-emerald-400/20 peer-checked:text-emerald-200" },
-        { label: "Recovery Short", isLong: false, colors: "peer-checked:border-rose-400/50 peer-checked:bg-rose-400/20 peer-checked:text-rose-200" },
-      ]).map(({ label, isLong, colors }) => <label key={label}>
-        <input type="radio" name={groupName} className="peer sr-only" checked={waitsForLong === isLong}
-          onChange={() => setConfig(current => ({ ...current, recovery_side: isBuy === isLong ? "same" : "opposite" }))} />
+        { label: "Recovery Long", value: "long", colors: "peer-checked:border-emerald-400/50 peer-checked:bg-emerald-400/20 peer-checked:text-emerald-200" },
+        { label: "Recovery Short", value: "short", colors: "peer-checked:border-rose-400/50 peer-checked:bg-rose-400/20 peer-checked:text-rose-200" },
+        { label: "Both", value: "both", colors: "peer-checked:border-cyan-400/50 peer-checked:bg-cyan-400/20 peer-checked:text-cyan-200" },
+      ]).map(({ label, value, colors }) => <label key={value}>
+        <input type="radio" name={groupName} className="peer sr-only" checked={activeRecovery === value}
+          onChange={() => setConfig(current => ({ ...current, recovery_side: value === "both" ? "both" : direction === value ? "same" : "opposite" }))} />
         <span className={`flex min-h-9 cursor-pointer items-center justify-center rounded border border-transparent px-1 text-center text-xs font-semibold text-slate-400 hover:bg-white/5 peer-focus-visible:ring-2 peer-focus-visible:ring-inset peer-focus-visible:ring-cyan-300 peer-disabled:cursor-default ${colors}`}>{label}</span>
       </label>)}
     </div>
@@ -48,6 +50,7 @@ export function RecoveryDirectionSwitch({ config, setConfig, direction, disabled
       Lệnh sẽ đặt <strong>{isBuy ? "BUY" : "SELL"}{opposite ? " Market" : ""}</strong>
       {opposite && <> · SL 1 ATR H1 · TP {config.reverse_risk_reward ?? 2}R</>}
     </p>
+    {both && <p className="mt-1 text-[11px] text-slate-400">Recovery ngược hướng Line dùng Market · SL 1 ATR H1 · TP {config.reverse_risk_reward ?? 2}R.</p>}
   </fieldset>;
 }
 
@@ -59,6 +62,7 @@ export function LineReactionSettings({ config, setConfig, sessions, showToast, p
   practice?: boolean;
 }) {
   const opposite = config.recovery_side === "opposite";
+  const both = config.recovery_side === "both";
   const field = (key: keyof typeof numberFields, label: string) => {
     const limits = key === "max_stop_h1_atr"
       ? { ...numberFields[key], min: Math.max(numberFields[key].min, config.min_stop_h1_atr ?? 0.618) }
@@ -163,10 +167,12 @@ export function LineReactionSettings({ config, setConfig, sessions, showToast, p
           </>}
         </div>
         {!opposite && <p className="text-[10px] text-slate-500">{config.recovery_mode !== "average_body" ? "Price: Dis = 0 ưu tiên Market; Dis > 0 đặt Limit." : "Average body: từ 3x recovery, bot tự tính mức trả giá. Dis là mức tối thiểu."} Nếu khoảng SL vượt Max SL, bot chờ giá hồi bằng Limit.</p>}
-        <label className="grid gap-1 text-xs">{opposite ? "TP theo R" : "TP tối đa"}<select className="bg-ink-950 p-2"
-          value={opposite ? config.reverse_risk_reward ?? 2 : config.risk_reward}
-          onChange={event => setConfig({ ...config, [opposite ? "reverse_risk_reward" : "risk_reward"]: Number(event.target.value) })}>
-          <option value="1.5">1,5R</option><option value="2">2R</option><option value="2.5">2,5R</option><option value="3">3R</option></select></label>
+        {!opposite && <label className="grid gap-1 text-xs">{both ? "TP tối đa · Recovery cùng hướng" : "TP tối đa"}<select className="bg-ink-950 p-2"
+          value={config.risk_reward} onChange={event => setConfig({ ...config, risk_reward: Number(event.target.value) })}>
+          <option value="1.5">1,5R</option><option value="2">2R</option><option value="2.5">2,5R</option><option value="3">3R</option></select></label>}
+        {(opposite || both) && <label className="grid gap-1 text-xs">{both ? "TP theo R · Recovery ngược hướng" : "TP theo R"}<select className="bg-ink-950 p-2"
+          value={config.reverse_risk_reward ?? 2} onChange={event => setConfig({ ...config, reverse_risk_reward: Number(event.target.value) })}>
+          <option value="1.5">1,5R</option><option value="2">2R</option><option value="2.5">2,5R</option><option value="3">3R</option></select></label>}
         {!practice && <>
         {!opposite && <label className="grid gap-1 text-xs">Cách chọn TP<select className="bg-ink-950 p-2" value={config.target_mode} onChange={event => setConfig({ ...config, target_mode: event.target.value })}>
           <option value="fixed_rr">Fixed RR</option><option value="wave_safe">Wave Safe</option><option value="wave_base">Wave Base</option></select></label>}

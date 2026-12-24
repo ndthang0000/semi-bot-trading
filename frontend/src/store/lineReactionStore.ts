@@ -1,6 +1,6 @@
 import { create } from "zustand";
 export type LineConfig = {
-  recovery_side?: "same" | "opposite";
+  recovery_side?: "same" | "opposite" | "both";
   reverse_risk_reward?: number;
   recovery_mode?: "average_body" | "price" | "session_price"; recovery_price?: number;
   recovery_price_by_session?: Record<string, number>;
@@ -16,6 +16,15 @@ export type LinePlan = { id: string; symbol?: string; price: number; direction: 
   created_at: string; updated_at?: string; armed_at: string | null; expires_at: string; last_error: string | null;
   config: LineConfig; signal: unknown; visual_start: string | null; visual_end: string | null };
 export type LineDraft = { price: number; direction: "long" | "short"; visual_start: string; visual_end: string; client_request_id: string };
+
+export function lineRecoveryAppearance(direction: string, side: LineConfig["recovery_side"]) {
+  if (side === "both") return { label: "Rec Both", textColor: "text-cyan-300" };
+  const waitsForLong = (direction === "long") !== (side === "opposite");
+  return waitsForLong
+    ? { label: "Rec Long", textColor: "text-emerald-300" }
+    : { label: "Rec Short", textColor: "text-rose-300" };
+}
+
 export const useLineReactionStore = create<{
   plans: LinePlan[]; draft: LineDraft | null; selectedId: string | null;
   setPlans: (plans: LinePlan[]) => void; setDraft: (draft: LineDraft | null) => void;

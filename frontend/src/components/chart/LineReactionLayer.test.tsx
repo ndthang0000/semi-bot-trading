@@ -67,14 +67,22 @@ it("renders Draft dashed and selects the line from the chart", async () => {
   expect(line?.className).toContain("border-dashed");
   expect(line?.className).toContain("text-[9px]");
   expect(line?.className).toContain("leading-[11px]");
+  expect(line?.textContent).toContain("Rec Long");
+  expect(line?.classList.contains("text-emerald-300")).toBe(true);
   await act(async () => line?.click());
   expect(useLineReactionStore.getState().selectedId).toBe("line-1");
   expect(container.querySelectorAll("button")).toHaveLength(2);
-  await act(async () => useLineReactionStore.getState().setPlans([{ ...plan, status: "armed" }]));
+  await act(async () => useLineReactionStore.getState().setPlans([{ ...plan, status: "armed", config: { ...config, recovery_side: "both" } }]));
   const armedLine = container.querySelector<HTMLElement>("[data-line-reaction='true']");
   expect(armedLine?.className).toContain("border-solid");
   expect(armedLine?.className).toContain("border-t");
   expect(armedLine?.className).not.toContain("border-t-2");
+  expect(armedLine?.textContent).toContain("Rec Both");
+  expect(armedLine?.classList.contains("text-cyan-300")).toBe(true);
+  await act(async () => useLineReactionStore.getState().setPlans([{ ...plan, status: "armed", config: { ...config, recovery_side: "opposite" } }]));
+  expect(armedLine?.textContent).toContain("Rec Short");
+  expect(armedLine?.classList.contains("text-rose-300")).toBe(true);
+  expect(armedLine?.classList.contains("border-emerald-400")).toBe(true);
 });
 
 it("resizes the right endpoint without moving the start", async () => {
