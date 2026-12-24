@@ -1,3 +1,4 @@
+import { LINE_REACTION_LABEL } from "../lib/playbookLabel";
 import { ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
 import type { ReplayLineRun, ReplayTimeline } from "../types";
 
@@ -89,7 +90,7 @@ export function ReplayControls({
           <option value="">All trades · no replay Lines</option>
           {lineRuns.map((run) => (
             <option key={run.id} value={run.id}>
-              {`Line Reaction · ${run.line_source === "manual-replay" ? "Manual" : run.line_source === "h1-fibonacci" ? "Fibonacci" : run.swing_offset ?? "–"} · ${run.id.slice(-8)}`}
+              {`${LINE_REACTION_LABEL} · ${run.line_source === "manual-replay" ? "Manual" : run.line_source === "h1-fibonacci" ? "Fibonacci" : run.swing_offset ?? "–"} · ${run.id.slice(-8)}`}
             </option>
           ))}
         </select>

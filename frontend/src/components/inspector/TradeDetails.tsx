@@ -1,3 +1,4 @@
+import { LINE_REACTION_LABEL } from "../../lib/playbookLabel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Camera, Check, Copy, Eye, EyeOff, Percent, Save, ShieldCheck, XCircle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
@@ -925,6 +926,7 @@ function TradeIdDetail({
 }
 
 function playbookLabel(value: string): string {
+  if (value === "line_reaction_v1") return LINE_REACTION_LABEL;
   if (value === "quick_order_v1") return "Quick Order V1";
   if (value === "sr_breakout_v1") return "SR Breakout V1";
   if (value === "zone_reaction_v2") return "Zone Reaction V2";

@@ -1,3 +1,4 @@
+import { LINE_REACTION_LABEL } from "../lib/playbookLabel";
 import { Activity, Check, ChevronDown, ChevronLeft, ChevronRight, Eye, Layers, LogOut, MoreHorizontal, PanelBottomOpen, Pause, Play, Plus, RefreshCw, Rows3, Target, UserRound, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { clearStoredRefreshToken, getStoredRefreshToken, logout } from "../api/auth";
@@ -1172,7 +1173,7 @@ const PLAYBOOK_ITEMS: Array<{ key: PlaybookKey; label: string; disabled?: boolea
   { key: "manual_ai_v1", label: "Manual AI", disabled: !MANUAL_AI_V1_ENABLED || !enabledPlaybookKeys.has("manual_ai_v1") },
   { key: "liquidity_sweep_reclaim_v1", label: "Liquidity Sweep V1", disabled: !enabledPlaybookKeys.has("liquidity_sweep_reclaim_v1") },
   { key: "h1_impulse_retest_v1", label: "H1 Impulse Retest V1", disabled: !enabledPlaybookKeys.has("h1_impulse_retest_v1") },
-  { key: "line_reaction_v1", label: "Line Reaction V1", disabled: !enabledPlaybookKeys.has("line_reaction_v1") },
+  { key: "line_reaction_v1", label: LINE_REACTION_LABEL, disabled: !enabledPlaybookKeys.has("line_reaction_v1") },
   { key: "m15_recovery_v1", label: "M15 Recovery", disabled: !enabledPlaybookKeys.has("m15_recovery_v1") },
 ];
 

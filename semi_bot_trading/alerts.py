@@ -456,7 +456,8 @@ def _fmt_recovery(alert: AlertEvent) -> str:
 def _fmt_setup(alert: AlertEvent) -> str:
     p = alert.payload
     setup = p.get("setup") or {}
-    playbook = str(setup.get("playbook", "")).replace("_", "-")
+    key = str(setup.get("playbook", ""))
+    playbook = "Line Reaction V2" if key == "line_reaction_v1" else key.replace("_", "-")
     direction = str(setup.get("direction", "")).upper()
     status = str(setup.get("status", ""))
     zone_type = setup_zone_type_label(setup.get("zone_type"))

@@ -1,3 +1,4 @@
+import { displayPlaybook } from "../lib/playbookLabel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ellipsis } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -659,7 +660,7 @@ function DailyPnlCalendar({ trades }: { trades: TradeOrder[] }) {
                     <tr key={trade.id} className="border-b border-ink-700/50 last:border-0">
                       <td className="px-4 py-2 text-slate-400">{formatVietnamTime(trade.closed_at ?? trade.opened_at)}</td>
                       <td className="px-4 py-2 text-slate-300">{trade.direction ?? trade.side}</td>
-                      <td className="px-4 py-2 text-slate-400">{trade.playbook ?? "unknown"}</td>
+                      <td className="px-4 py-2 text-slate-400">{displayPlaybook(trade.playbook ?? "unknown")}</td>
                       <td className={`px-4 py-2 text-right font-semibold ${r >= 0 ? "text-green-400" : "text-red-400"}`}>{formatR(r)}</td>
                       <td className="px-4 py-2 text-right text-slate-400">
                         {partial || breakeven ? `${partial ? "Partial" : ""}${partial && breakeven ? " / " : ""}${breakeven ? "BE" : ""}` : "--"}
@@ -1217,7 +1218,7 @@ export function AccountDashboardPage() {
 
       {/* Breakdowns */}
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-        <BreakdownTable title="Playbook" groups={groupBy(closed, (t) => t.playbook ?? "unknown")} />
+        <BreakdownTable title="Playbook" groups={groupBy(closed, (t) => displayPlaybook(t.playbook ?? "unknown"))} />
         <BreakdownTable title="Direction" groups={groupBy(closed, (t) => t.direction ?? t.side)} />
         <BreakdownTable title="Session" groups={groupBy(closed, (t) => {
           // prefer stored session field, fall back to deriving from opened_at

@@ -1,3 +1,4 @@
+import { displayPlaybook, LINE_REACTION_LABEL } from "../lib/playbookLabel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Camera, ChevronDown, Image as ImageIcon, Maximize2, RotateCcw, SlidersHorizontal, Trash2, Upload, Users, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -272,7 +273,7 @@ function DetailPanel({ trade, group, reviewTargetId, onClose, onSaved }: {
     <div className="flex h-full min-w-0 flex-col border-l border-ink-700 bg-ink-900 text-slate-100">
       <div className="flex items-center justify-between border-b border-ink-700 px-4 py-3">
         <div className="min-w-0 pr-3">
-          <div className="truncate text-sm font-semibold">{trade.playbook}</div>
+          <div className="truncate text-sm font-semibold">{displayPlaybook(trade.playbook)}</div>
           <div className="truncate text-xs text-slate-500">{trade.id}</div>
         </div>
         <button onClick={onClose} className="flex-shrink-0 text-slate-500 hover:text-slate-300" type="button" aria-label="Close trade details">
@@ -287,7 +288,7 @@ function DetailPanel({ trade, group, reviewTargetId, onClose, onSaved }: {
           ...(trade.manual_ai_expires_at ? [["Limit expires", fmt(trade.manual_ai_expires_at)] as [string, string]] : []),
           ["Direction", trade.direction ?? trade.side],
           ...(metaVal(trade.metadata, "recovery_direction") !== "-" ? [[
-            "Line Reaction", `Recovery ${metaVal(trade.metadata, "recovery_direction").toUpperCase()} → ${metaVal(trade.metadata, "execution_direction") === "long" ? "BUY" : "SELL"} Market`,
+            LINE_REACTION_LABEL, `Recovery ${metaVal(trade.metadata, "recovery_direction").toUpperCase()} → ${metaVal(trade.metadata, "execution_direction") === "long" ? "BUY" : "SELL"} Market`,
           ] as [string, string]] : []),
           ["Entry", entry?.toFixed(2) ?? "-"],
           ...(!trade.opened_at ? [["Placed", fmt(trade.created_at ?? null)] as [string, string]] : []),
@@ -821,10 +822,10 @@ function FilterBar({
                 key={playbook}
                 className={btnCls(filters.playbook === playbook)}
                 onClick={() => set("playbook", playbook)}
-                title={playbook}
+                title={displayPlaybook(playbook)}
                 type="button"
               >
-                {playbook.replace(/_/g, " ")}
+                {displayPlaybook(playbook, playbook.replace(/_/g, " "))}
               </button>
             ))}
           </div>
@@ -907,7 +908,7 @@ function TradeRow({ trade, group, showGroupContext, selected, onClick }: {
           </span>
         ) : null}
       </td>
-      <td className="px-3 py-2 text-slate-300">{trade.playbook}</td>
+      <td className="px-3 py-2 text-slate-300">{displayPlaybook(trade.playbook)}</td>
       <td className={`px-3 py-2 font-medium ${trade.direction === "long" || trade.side === "buy" ? "text-green-400" : "text-red-400"}`}>
         {trade.direction ?? trade.side}
       </td>

@@ -63,7 +63,7 @@ describe("playbook-controlled chart layers", () => {
     expect(playbookLayerRequirements.h1_impulse_retest_v1.structure).toBe(false);
   });
 
-  it("scopes Line Reaction V1 to Line Prices with required Structure and ZigZag", () => {
+  it("scopes Line Reaction V2 to Line Prices with required Structure and ZigZag", () => {
     const layers = playbookControlledLayers(["line_reaction_v1"]);
 
     expect(layers.showZones).toBe(false);

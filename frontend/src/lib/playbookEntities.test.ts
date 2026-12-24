@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { allowedAddEntityKinds } from "./playbookEntities";
+import { displayPlaybook } from "./playbookLabel";
+
+it("labels the existing Line Reaction key as V2 without renaming other playbooks", () => {
+  expect(displayPlaybook("line_reaction_v1")).toBe("Line Reaction V2");
+  expect(displayPlaybook("quick_order_v1")).toBe("quick_order_v1");
+});
 
 describe("playbook Add entity routing", () => {
   it("exposes only Manual AI trade for Manual AI", () => {
@@ -34,7 +40,7 @@ describe("playbook Add entity routing", () => {
     expect(kinds).toEqual(new Set(["manual_ai", "buy_side_liquidity", "sell_side_liquidity"]));
   });
 
-  it("exposes line drawing only for Line Reaction V1", () => {
+  it("exposes line drawing only for Line Reaction V2", () => {
     expect(allowedAddEntityKinds(["line_reaction_v1"])).toEqual(new Set(["line_buy", "line_sell"]));
     expect(allowedAddEntityKinds(["zone_reaction_v2"]).has("line_buy")).toBe(false);
   });

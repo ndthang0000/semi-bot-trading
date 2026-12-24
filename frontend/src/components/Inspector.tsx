@@ -1,3 +1,4 @@
+import { LINE_REACTION_LABEL } from "../lib/playbookLabel";
 import { LineReactionPanel } from "./inspector/LineReactionPanel";
 import { M15RecoveryPanel } from "./inspector/M15RecoveryPanel";
 import { useQuery } from "@tanstack/react-query";
@@ -1557,7 +1558,7 @@ function playbookLabel(value: string): string {
   if (value === "quick_order_v1") return "Quick Order V1";
   if (value === "sr_breakout_v1") return "SR Breakout V1";
   if (value === "zone_reaction_v2") return "Zone Reaction V2";
-  if (value === "line_reaction_v1") return "Line Reaction V1";
+  if (value === "line_reaction_v1") return LINE_REACTION_LABEL;
   if (value === "m15_recovery_v1") return "M15 Recovery";
   if (value === "h1_impulse_retest_v1") return "H1 Impulse Retest V1";
   return value

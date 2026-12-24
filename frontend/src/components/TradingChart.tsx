@@ -1,3 +1,4 @@
+import { displayPlaybook } from "../lib/playbookLabel";
 import type { LineDraft } from "../store/lineReactionStore";
 import { lineDraftFromPoints } from "./chart/lineDrawing";
 import { useLineReactionStore } from "../store/lineReactionStore";
@@ -2866,8 +2867,8 @@ export function TradingChart({ payload, illustration, drawings = [], spread, new
           const isGroup = box.trades.length > 1;
           const accountCount = tradeAccountCount(box.trades);
           const label = isGroup
-            ? `${trade.playbook} ${trade.direction} ${accountCount} accounts: ${tradeGroupSummary(box.trades)}`
-            : `${trade.playbook} ${trade.direction} ${trade.status} ${trade.pnl_r?.toFixed(2) ?? "--"}R`;
+            ? `${displayPlaybook(trade.playbook)} ${trade.direction} ${accountCount} accounts: ${tradeGroupSummary(box.trades)}`
+            : `${displayPlaybook(trade.playbook)} ${trade.direction} ${trade.status} ${trade.pnl_r?.toFixed(2) ?? "--"}R`;
           return (
             <button
               key={trade.id}
