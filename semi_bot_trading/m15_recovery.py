@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .chart import build_wave_metrics, load_chart_candles, load_chart_structure
-from .line_reaction import LineConfig, dt, evaluate_line, price_line, recovery_measure
+from .line_reaction import LineConfig, dt, evaluate_line, exceeds_recovery_max, price_line, recovery_max_only, recovery_measure
 from .strategy.helpers import chart_candles_to_slices
 from .trading_sessions import selected_session_end
 from .zones import latest_atr
@@ -103,12 +103,17 @@ def inspect_recovery(conn, symbol, profile, candles, h1, atr, h1_atr, now, armed
         "threshold_unit": "price" if threshold is not None else "ratio",
         "recovery_ratio": up.ratio if recovery == "long" else down.ratio,
     })
+    if recovery_max_only(threshold, config):
+        decision.update(threshold=config.max_recovery_price, max_only=True)
     if closed <= dt(armed_at) or now >= min(dt(expires_at), closed + SIGNAL_TTL):
         return {**decision, "detail": "Nến đóng trước Arm hoặc đã hết hạn tín hiệu"}, None
     if up_passed and down_passed:
         return {**decision, "detail": "Bỏ qua nến vì cả hai phía đều đạt ngưỡng"}, None
     if not (up_passed if recovery == "long" else down_passed):
         return {**decision, "detail": "Recovery theo hướng thân nến chưa đạt ngưỡng"}, None
+    size = up.size if recovery == "long" else down.size
+    if exceeds_recovery_max(size, config):
+        return {**decision, "detail": f"Recovery {size:.3f} vượt Max Recovery {config.max_recovery_price:g} giá"}, None
     context = {
         "direction": "long" if key.endswith("_buy") else "short", "price": candle["close"],
         "config": config.model_dump(), "armed_at": armed_at, "expires_at": expires_at,

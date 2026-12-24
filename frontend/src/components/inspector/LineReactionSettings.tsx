@@ -79,6 +79,10 @@ export function LineReactionSettings({ config, setConfig, sessions, showToast, p
     </label>
     );
   };
+  const maxRecovery = config.max_recovery_price;
+  const maxOnlySessions = sessions.filter(s => maxRecovery != null && config.recovery_mode === "session_price"
+    && config.trade_sessions.includes(s.value)
+    && (config.recovery_price_by_session?.[s.value] ?? sessionRecoveryDefaults[s.value]) > maxRecovery);
   const toggleSession = (value: string) => setConfig(current => {
     if (current.recovery_mode === "session_price" && value === "off_hours") return current;
     const selected = current.trade_sessions.includes(value)
@@ -146,6 +150,16 @@ export function LineReactionSettings({ config, setConfig, sessions, showToast, p
             </label>)}
             <div className="col-span-2 flex items-center justify-between rounded bg-rose-400/5 px-2 py-1.5 text-[11px]"><span className="text-slate-400">Off-hours</span><strong className="text-rose-300">Tắt · không trade</strong></div>
           </div> : config.recovery_mode === "price" ? <label className="grid gap-1 text-xs">Recovery (giá)<input type="number" required min="0.5" max="50" step="0.5" className="rounded bg-ink-950 p-2" value={config.recovery_price ?? 8} onChange={event => setConfig({ ...config, recovery_price: Number(event.target.value) })} /></label> : field("recovery_ratio", "Recovery / body")}
+          <div className="col-span-full grid gap-1 text-xs">
+            <label className="grid gap-1">Max Recovery (giá)
+              <input type="number" min="0.001" step="any" placeholder="Không giới hạn" className="rounded bg-ink-950 p-2"
+                value={maxRecovery ?? ""} onChange={event => setConfig({ ...config,
+                  max_recovery_price: event.target.value === "" ? null : Number(event.target.value) })} />
+            </label>
+            {maxOnlySessions.length > 0 && <span className="text-cyan-300">{maxOnlySessions.map(s => s.label).join(", ")} · Chỉ xét Recovery ≤ {maxRecovery} giá</span>}
+            {config.recovery_mode === "price" && maxRecovery != null && maxRecovery < (config.recovery_price ?? 8)
+              && <span className="text-cyan-300">Chỉ xét Recovery ≤ {maxRecovery} giá</span>}
+          </div>
           {config.recovery_mode === "average_body" ? field("body_period", "Số nến baseline") : config.recovery_mode === "price" ? <div aria-hidden="true" /> : null}
           {!opposite && <>
           <label className="col-span-2 flex min-h-11 cursor-pointer items-center gap-2 rounded border border-ink-700 bg-ink-950 px-2 py-1.5 text-xs text-slate-200 hover:bg-ink-900">

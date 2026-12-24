@@ -32,6 +32,7 @@ class LineConfig(BaseModel):
     recovery_ratio: float = Field(default=2.0, ge=1, le=10)
     recovery_mode: Literal["average_body", "price", "session_price"] = "average_body"
     recovery_price: float = Field(default=8.0, gt=0)
+    max_recovery_price: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     recovery_price_by_session: dict[str, float] = Field(
         default_factory=lambda: dict(DEFAULT_SESSION_RECOVERY_PRICES)
     )
@@ -145,6 +146,14 @@ def dt(value):
     return parsed.astimezone(timezone.utc)
 
 
+def exceeds_recovery_max(size: float, cfg: LineConfig) -> bool:
+    return cfg.max_recovery_price is not None and size > cfg.max_recovery_price + 1e-9
+
+
+def recovery_max_only(threshold, cfg: LineConfig) -> bool:
+    return threshold is not None and cfg.max_recovery_price is not None and cfg.max_recovery_price < threshold
+
+
 def recovery_measure(candles, cfg):
     up = close_extreme_recovery_metrics(candles, "long", cfg.body_period, cfg.recovery_ratio)
     down = close_extreme_recovery_metrics(candles, "short", cfg.body_period, cfg.recovery_ratio)
@@ -155,6 +164,11 @@ def recovery_measure(candles, cfg):
     up_passed, down_passed = (up.passed, down.passed) if threshold is None else (
         up.size >= threshold, down.size >= threshold
     )
+    if recovery_max_only(threshold, cfg):
+        # Only the candle body determines direction. Check the cap on that side below.
+        candle = candles[-1]
+        up_passed = candle["close"] > candle["open"]
+        down_passed = candle["close"] < candle["open"]
     return up, down, session, threshold, up_passed, down_passed
 
 
@@ -190,6 +204,9 @@ def evaluate_line(line, candles, atr, h1_atr, now, *, require_line=True):
         return None
     if (up_passed and down_passed) or not (up_passed if sign == 1 else down_passed):
         return None
+    recovery_size = up.size if sign == 1 else down.size
+    if exceeds_recovery_max(recovery_size, cfg):
+        return None
     signal = {
         "signal_time": candle["time"], "signal_close_time": closed.isoformat(),
         "reference_price": candle["close"], "atr": atr, "h1_atr": h1_atr,
@@ -199,7 +216,9 @@ def evaluate_line(line, candles, atr, h1_atr, now, *, require_line=True):
         "recovery_mode": cfg.recovery_mode,
         "recovery_side": recovery_side, "recovery_direction": recovery_direction,
         "recovery_session": recovery_session,
-        "recovery_price_threshold": recovery_price_threshold,
+        "recovery_price_threshold": cfg.max_recovery_price if recovery_max_only(recovery_price_threshold, cfg) else recovery_price_threshold,
+        **({"recovery_max_only": True} if recovery_max_only(recovery_price_threshold, cfg) else {}),
+        **({"max_recovery_price": cfg.max_recovery_price} if cfg.max_recovery_price is not None else {}),
     }
     if opposite:
         return {

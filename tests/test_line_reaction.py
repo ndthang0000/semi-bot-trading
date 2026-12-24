@@ -146,6 +146,25 @@ class TestLineReaction(unittest.TestCase):
                 self.assertEqual(levels["metadata"]["stop_source"], "reaction_wick")
                 self.assertEqual(levels["metadata"]["entry_discount"]["source"], "atr_cap_limit")
 
+    def test_optional_max_recovery_overrides_only_higher_min(self):
+        for hour, cap, sizes in [
+            (12, 10, {6: True, 9: True, 10: True, 11: False, 12: False, 13: False}),
+            (3, 9, {8: False, 9: True, 10: False}),
+            (3, 12, {6: False, 7: False, 9: True, 11: True, 12: True, 13: False, 14: False}),
+            (3, None, {14: True}),
+        ]:
+            self.line["config"].update(recovery_mode="session_price", max_recovery_price=cap, recovery_side="both")
+            time = f"2026-09-06T{hour:02}:00:00+00:00"
+            now = datetime.fromisoformat(time) + timedelta(minutes=15)
+            for size, expected in sizes.items():
+                for sign in (1, -1):
+                    with self.subTest(hour=hour, cap=cap, size=size, sign=sign):
+                        close = 100 + sign * (size - 1)
+                        self.candles[-1].update(time=time, open=100, close=close,
+                                                high=max(101, close+1), low=min(99, close-1))
+                        signal = evaluate_line(self.line, self.candles, 2, 20, now)
+                        self.assertEqual(signal is not None, expected)
+
     def test_session_price_uses_candle_session_and_snapshots_threshold(self):
         thresholds = {
             "2026-09-06T03:00:00+00:00": ("asian", 9),

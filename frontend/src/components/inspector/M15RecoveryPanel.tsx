@@ -18,7 +18,7 @@ type RecoveryCase = { enabled: boolean; entry_mode: "auto" | "market" | "limit";
 type Profile = { duration_minutes: number; cases: Record<CaseKey, RecoveryCase> };
 type Decision = {
   case_key?: CaseKey; signal_close?: string; detail: string; long_size?: number; short_size?: number;
-  threshold?: number; threshold_unit?: "price" | "ratio"; recovery_ratio?: number;
+  threshold?: number; threshold_unit?: "price" | "ratio"; recovery_ratio?: number; max_only?: boolean;
   levels?: { entry: number; stop_loss: number; take_profit: number[]; expires_at: string };
 };
 type Attempt = Decision & { limit_deadline?: string; status: string; account_label: string };
@@ -50,6 +50,15 @@ function threshold(rule: RecoveryCase, session: string) {
   if (c.recovery_mode === "average_body") return { value: c.recovery_ratio, unit: "×" };
   return { value: c.recovery_mode === "price" ? c.recovery_price ?? 8
     : c.recovery_price_by_session?.[session] ?? sessionRecoveryDefaults[session], unit: "" };
+}
+
+export function recoveryLabel(target: ReturnType<typeof threshold>, max?: number | null) {
+  if (!target) return "Ngoài phiên";
+  const { value: min, unit } = target;
+  if (max == null) return `≥ ${min}${unit}`;
+  if (unit) return `≥ ${min}${unit} · ≤ ${max} giá`;
+  if (max < min) return `≤ ${max}`;
+  return max === min ? `= ${max}` : `${min}–${max}`;
 }
 
 export function remainingTime(expiresAt: string, now: number) {
@@ -196,6 +205,7 @@ function RecoveryEditor({ accounts, data, asOf, busy, setBusy }: {
       {cases.map(item => {
         const rule = profile.cases[item.key];
         const target = threshold(rule, session.key);
+        const max = rule.config.max_recovery_price;
         const offset = rule.config.limit_offset;
         const tp = item.same ? rule.config.risk_reward : rule.config.reverse_risk_reward ?? 2;
         return <div key={item.key} className={`grid rounded-md border p-2 text-xs ${rule.enabled ? "border-cyan-400/40 bg-cyan-400/5" : "border-ink-700"}`}>
@@ -210,12 +220,15 @@ function RecoveryEditor({ accounts, data, asOf, busy, setBusy }: {
             className="mt-2 grid gap-1.5 text-left text-[11px] text-slate-400"
             disabled={!editable} onClick={() => { setSelected(item.key); setEditing(rule); remember(); }}>
             {[
-              ["Recovery", target ? "≥ " + target.value + target.unit : "Ngoài phiên"],
+              ["Recovery", recoveryLabel(target, max)],
               ["Entry", rule.entry_mode.toUpperCase() + (rule.entry_mode !== "market" && offset ? (item.key.endsWith("buy") ? " −" : " +") + offset : "")],
               ["SL", !item.same ? "1 ATR H1" : rule.config.stop_mode === "trigger_wick" ? "Râu M15" : "Cấu trúc"],
               ["TP", (item.same && rule.config.target_mode?.startsWith("wave") ? "Wave ≤ " : "") + tp + "R"],
               ["Limit TTL", rule.entry_mode === "market" ? "—" : rule.config.limit_ttl_minutes + "m"],
-            ].map(([name, value]) => <span key={name} className="flex flex-wrap justify-between gap-x-1">{name}<span className="text-slate-200">{value}</span></span>)}
+            ].map(([name, value]) => <span key={name} className="flex flex-wrap justify-between gap-x-1">
+              {name}
+              <span className={name === "Recovery" && target && max != null ? "font-semibold text-amber-300" : "text-slate-200"}>{value}</span>
+            </span>)}
             <span className={`flex items-center justify-center gap-1 rounded py-1.5 text-xs font-semibold ${selected === item.key ? "bg-cyan-300 text-slate-950" : "bg-cyan-400/10 text-cyan-200"}`}>
               <Settings2 size={14}/>{selected === item.key ? "Thu gọn" : "Settings"}
             </span>
@@ -310,7 +323,7 @@ function DecisionRow({ title, decision, deadline }: { title: string; decision: D
     <strong>{title}{label && ` · ${label}`}</strong>
     {decision.signal_close && <span>{new Date(decision.signal_close).toLocaleString()}</span>}
     {decision.long_size != null && decision.short_size != null && <span>Long {decision.long_size.toFixed(2)} · Short {decision.short_size.toFixed(2)}</span>}
-    {decision.threshold != null && <span>Ngưỡng {decision.threshold} {decision.threshold_unit === "ratio" ? "× thân nến" : "giá"}</span>}
+    {decision.threshold != null && <span>Ngưỡng {decision.max_only && "≤ "}{decision.threshold} {decision.threshold_unit === "ratio" ? "× thân nến" : "giá"}</span>}
     {decision.recovery_ratio != null && decision.threshold_unit === "ratio" && <span>Recovery {decision.recovery_ratio.toFixed(2)}×</span>}
     {decision.levels && <span>Entry {decision.levels.entry.toFixed(2)} · SL {decision.levels.stop_loss.toFixed(2)} · TP {decision.levels.take_profit[0]?.toFixed(2)}
     </span>}

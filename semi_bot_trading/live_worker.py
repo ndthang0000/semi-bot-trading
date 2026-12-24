@@ -3962,9 +3962,10 @@ def execute_candidate(
             recovery_key = "recovery_long_size" if recovery_direction == "long" else "recovery_short_size"
             recovery_session = str(line_signal.get("recovery_session") or "")
             session_suffix = f" · {session_label(recovery_session)}" if recovery_session else ""
+            separator = " ≤ " if line_signal.get("recovery_max_only") else " / "
             alert_reasons.insert(
                 0,
-                f"Recovery: {float(line_signal.get(recovery_key) or 0):g} / "
+                f"Recovery: {float(line_signal.get(recovery_key) or 0):g}{separator}"
                 f"{float(line_signal['recovery_price_threshold']):g}{session_suffix}",
             )
         queue_alert(

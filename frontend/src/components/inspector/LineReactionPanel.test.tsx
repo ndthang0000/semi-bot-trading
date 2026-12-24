@@ -59,6 +59,14 @@ it("saving a drawn line creates an inert draft and requires a separate arm actio
   const stopMode = Array.from(container.querySelectorAll("label"))
     .find(label => label.textContent?.startsWith("SL theo cực trị 4 nến"))?.querySelector("input");
   expect(stopMode?.checked).toBe(true);
+  const maxRecovery = container.querySelector<HTMLInputElement>('input[placeholder="Không giới hạn"]')!;
+  const changeMax = async (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(maxRecovery, value);
+    maxRecovery.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(maxRecovery.value).toBe("");
+  await changeMax("10");
+  expect(container.textContent).toContain("London–NY · Chỉ xét Recovery ≤ 10 giá");
   const arm = Array.from(container.querySelectorAll("button")).find(button => button.textContent?.trim() === "Arm");
   await act(async () => stopMode?.click());
   expect(arm?.disabled).toBe(true);
@@ -66,6 +74,9 @@ it("saving a drawn line creates an inert draft and requires a separate arm actio
   await act(async () => save?.click());
   const patchCall = vi.mocked(authFetch).mock.calls.find(([, options]) => options?.method === "PATCH");
   expect(JSON.parse(String(patchCall?.[1]?.body)).config.stop_mode).toBe("trigger_wick");
+  expect(JSON.parse(String(patchCall?.[1]?.body)).config.max_recovery_price).toBe(10);
+  await changeMax("");
+  expect(container.textContent).not.toContain("Chỉ xét Recovery");
   expect(stopMode?.checked).toBe(false);
 
   const priceBox = container.querySelector('section[aria-label="Giá Line"]');
@@ -79,6 +90,7 @@ it("saving a drawn line creates an inert draft and requires a separate arm actio
   await act(async () => save?.click());
   const lastPatch = vi.mocked(authFetch).mock.calls.filter(([, options]) => options?.method === "PATCH").at(-1);
   expect(JSON.parse(String(lastPatch?.[1]?.body)).config.recovery_side).toBe("opposite");
+  expect(JSON.parse(String(lastPatch?.[1]?.body)).config.max_recovery_price).toBeNull();
   await act(async () => recoveryBoth.click());
   expect(recoveryBoth.checked).toBe(true);
   await act(async () => save?.click());

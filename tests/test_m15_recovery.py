@@ -79,6 +79,38 @@ class M15RecoveryTest(unittest.TestCase):
                     self.assertEqual(15, abs(levels["entry"] - levels["stop_loss"]))
                     self.assertEqual(2, levels["risk_reward"])
 
+    def test_max_recovery_is_per_case_and_inclusive(self):
+        for key in ("long_buy", "long_sell", "short_buy", "short_sell"):
+            profile, _ = self._setup(key, "market")
+            for other in profile.cases.values():
+                other.config.max_recovery_price = 1
+            for cap, valid in ((8, False), (9, True), (10, True), (None, True)):
+                with self.subTest(key=key, cap=cap):
+                    profile.cases[key].config.max_recovery_price = cap
+                    saved = RecoveryProfile.model_validate_json(profile.model_dump_json())
+                    decision, setup = inspect_recovery(
+                        self.conn, "XAUUSD", saved, self.candles, [], 2, 15, self.now, self.armed_at, self.expiry,
+                    )
+                    self.assertEqual(valid, setup is not None)
+                    if valid:
+                        self.assertEqual(cap, setup["signal"].get("max_recovery_price"))
+                    else:
+                        self.assertIn("Max Recovery", decision["detail"])
+
+    def test_lower_max_overrides_min_for_each_case(self):
+        for key in ("long_buy", "long_sell", "short_buy", "short_sell"):
+            profile, _ = self._setup(key, "market")
+            config = profile.cases[key].config
+            config.recovery_price = 12
+            for cap in (8, 9, 10):
+                config.max_recovery_price = cap
+                decision, setup = inspect_recovery(
+                    self.conn, "XAUUSD", profile, self.candles, [], 2, 15, self.now, self.armed_at, self.expiry,
+                )
+                self.assertEqual(cap >= 9, setup is not None)
+                self.assertTrue(decision["max_only"])
+                self.assertEqual(cap, decision["threshold"])
+
     def test_dual_ended_recovery_is_rejected_with_threshold(self):
         profile, _ = self._setup("long_buy", "auto")
         self.candles[-1]["high"] = 111

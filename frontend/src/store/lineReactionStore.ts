@@ -4,6 +4,7 @@ export type LineConfig = {
   reverse_risk_reward?: number;
   recovery_mode?: "average_body" | "price" | "session_price"; recovery_price?: number;
   recovery_price_by_session?: Record<string, number>;
+  max_recovery_price?: number | null;
   recovery_ratio: number; body_period: number; stop_buffer_atr: number; max_stop_h1_atr: number;
   stop_mode?: "prior_m15_extreme" | "trigger_wick";
   min_stop_h1_atr?: number;
