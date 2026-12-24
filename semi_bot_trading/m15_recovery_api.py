@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from .db import connect
 from .line_reaction import dt
-from .m15_recovery import RecoveryProfile, limit_deadline
+from .m15_recovery import RecoveryProfile, limit_deadline, stopped_cases
 from .trading_sessions import session_catalog_api
 
 
@@ -39,21 +39,43 @@ def _response(conn, symbol, now):
     seed = settings or next(iter(active or rows), None)
     profile = RecoveryProfile.model_validate_json(seed["config_json"]) if seed else RecoveryProfile()
     attempts = conn.execute(
-        """SELECT account_label,case_key,signal_close,expires_at,status,detail,levels_json AS levels,
+        """SELECT id,account_label,case_key,signal_close,expires_at,status,detail,levels_json AS levels,
                   config_json,armed_at FROM m15_recovery_attempts
            WHERE symbol=? AND (status IN ('executing','pending','open','reconciliation_required')
              OR id IN (SELECT id FROM m15_recovery_attempts WHERE symbol=? ORDER BY signal_close DESC LIMIT 30))
            ORDER BY signal_close DESC""", (symbol, symbol),
     ).fetchall()
     running = {r["account_label"]: r["armed_at"] for r in active}
+    views = [_attempt_view(a, running, now) for a in attempts]
+    # Keep the original pricing plan for audit. Display the reconciled trade instead.
+    if views:
+        from .live_worker import live_trade_idea_id
+        by_idea = {live_trade_idea_id(v["id"], account_label=v["account_label"]): v for v in views}
+        for order in conn.execute(
+            """SELECT trade_idea_id,account_label,entry_price,order_type,metadata_json FROM trade_orders
+               WHERE source='live' AND symbol=? AND status IN ('filled','closed')
+               AND trade_idea_id IN (SELECT value FROM json_each(?))""",
+            (symbol, json.dumps(list(by_idea))),
+        ):
+            view = by_idea[order["trade_idea_id"]]
+            if not view["levels"] or view["account_label"] != order["account_label"]:
+                continue
+            metadata = json.loads(order["metadata_json"] or "{}")
+            view["levels"]["entry_pending"] = bool(
+                metadata.get("broker_entry_pending") or
+                (order["order_type"] == "market" and not metadata.get("broker_position_entry_price"))
+            )
+            view["levels"]["entry"] = metadata.get("broker_position_entry_price") or order["entry_price"]
     return {
         "profile": profile.model_dump(), "armed": bool(active), "legacy": bool(active and not settings),
         "updated_at": seed["updated_at"] if seed else None,
         "selected_accounts": json.loads(settings["selected_accounts_json"]) if settings else [],
-        "targets": [{"account": r["account_label"], "expires_at": r["expires_at"]} for r in active],
+        "targets": [{"account": r["account_label"], "expires_at": r["expires_at"],
+                     "stopped_cases": stopped_cases(conn, r["account_label"], symbol, r["armed_at"])}
+                    for r in active],
         "decisions": [{"account": r["account_label"], "decision": json.loads(r["last_decision_json"])}
                       for r in active if r["last_decision_json"]],
-        "attempts": [_attempt_view(a, running, now) for a in attempts],
+        "attempts": views,
         "sessions": session_catalog_api(),
     }
 

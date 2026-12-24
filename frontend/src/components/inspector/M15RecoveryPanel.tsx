@@ -19,13 +19,13 @@ type Profile = { duration_minutes: number; cases: Record<CaseKey, RecoveryCase> 
 type Decision = {
   case_key?: CaseKey; signal_close?: string; detail: string; long_size?: number; short_size?: number;
   threshold?: number; threshold_unit?: "price" | "ratio"; recovery_ratio?: number; max_only?: boolean;
-  levels?: { entry: number; stop_loss: number; take_profit: number[]; expires_at: string };
+  levels?: { entry: number; entry_pending?: boolean; stop_loss: number; take_profit: number[]; expires_at: string };
 };
 type Attempt = Decision & { limit_deadline?: string; status: string; account_label: string };
 type Snapshot = {
   selected_accounts: string[];
   profile: Profile; armed: boolean; legacy: boolean; updated_at: string | null;
-  targets: { account: string; expires_at: string }[];
+  targets: { account: string; expires_at: string; stopped_cases?: CaseKey[] }[];
   decisions: {account: string; decision: Decision}[];
   attempts: Attempt[]; sessions: LineSession[];
 };
@@ -82,6 +82,9 @@ function ArmedTargets({ targets }: Pick<Snapshot, "targets">) {
     return <div key={row.account} className="flex flex-wrap justify-between gap-2 text-xs">
       <strong className={active ? "text-emerald-300" : "text-slate-400"}>{row.account}{active && " · Armed"}</strong>
       <span className="tabular-nums">{remainingTime(row.expires_at, now)}</span>
+      {active && row.stopped_cases?.map(key => <span key={key} className="w-full text-amber-300">
+        {cases.find(item => item.key === key)?.label} · Đã khóa sau SL. Dừng và Arm lại để mở khóa.
+      </span>)}
     </div>;
   })}</>;
 }
@@ -325,7 +328,7 @@ function DecisionRow({ title, decision, deadline }: { title: string; decision: D
     {decision.long_size != null && decision.short_size != null && <span>Long {decision.long_size.toFixed(2)} · Short {decision.short_size.toFixed(2)}</span>}
     {decision.threshold != null && <span>Ngưỡng {decision.max_only && "≤ "}{decision.threshold} {decision.threshold_unit === "ratio" ? "× thân nến" : "giá"}</span>}
     {decision.recovery_ratio != null && decision.threshold_unit === "ratio" && <span>Recovery {decision.recovery_ratio.toFixed(2)}×</span>}
-    {decision.levels && <span>Entry {decision.levels.entry.toFixed(2)} · SL {decision.levels.stop_loss.toFixed(2)} · TP {decision.levels.take_profit[0]?.toFixed(2)}
+    {decision.levels && <span>Entry {decision.levels.entry_pending ? "Chờ MT5 xác nhận" : decision.levels.entry.toFixed(3)} · SL {decision.levels.stop_loss.toFixed(3)} · TP {decision.levels.take_profit[0]?.toFixed(3)}
     </span>}
     {deadline && <span>Limit TTL · {new Date(deadline).toISOString().slice(0, 19).replace("T", " ")} UTC · {remainingTime(deadline, Date.now())}</span>}
     {decision.detail && <span>{decision.detail}</span>}

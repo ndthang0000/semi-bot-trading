@@ -739,7 +739,7 @@ class MT5BrokerClient:
             if total_volume > 0
             else float(close_deals[-1].price)
         )
-        latest_deal = max(close_deals, key=lambda item: int(item.time))
+        latest_deal = max(close_deals, key=lambda item: (int(item.time), getattr(item, "time_msc", 0), int(item.ticket)))
         close_time = mt5_server_timestamp_to_utc(
             int(latest_deal.time),
             self.credentials.server_utc_offset_hours,
@@ -764,6 +764,8 @@ class MT5BrokerClient:
         # include every deal or the stored net P&L misses the opening charge.
         return {
             "price": weighted_price,
+            "closed_by_sl": (latest_deal.reason == getattr(self.mt5, "DEAL_REASON_SL", 4)
+                             if getattr(latest_deal, "reason", None) is not None else None),
             "profit": sum(float(deal.profit) for deal in close_deals),
             "swap": sum(float(getattr(deal, "swap", 0) or 0) for deal in deals),
             "commission": sum(float(getattr(deal, "commission", 0) or 0) for deal in deals),

@@ -300,6 +300,87 @@ class M15RecoveryTest(unittest.TestCase):
             _reconcile(self.conn, attempt, None, order, None, client, "XAUUSD", self.now, env, 5)
             self.assertEqual("cancelled", record.call_args.args[2])
 
+    def test_market_panel_uses_returned_fill(self):
+        self._check_market_entry(92.061)
+
+    def test_market_panel_uses_delayed_fill_without_resending(self):
+        self._check_market_entry(0)
+
+    def test_stop_locks_only_same_case_until_new_arm(self):
+        from semi_bot_trading.m15_recovery import stopped_cases
+        from semi_bot_trading.m15_recovery_api import _response
+        self._check_market_entry(92.061)
+        def locks():
+            return _response(self.conn, "XAUUSD", self.now)["targets"][0]["stopped_cases"]
+        self.conn.execute("UPDATE trade_orders SET close_price=stop_loss-0.1")
+        self.assertEqual(["short_buy"], locks())
+        self.conn.execute("""UPDATE trade_orders SET metadata_json=json_set(metadata_json,'$.closed_by_sl',0)""")
+        self.assertEqual([], locks())
+        self.conn.execute("""UPDATE trade_orders SET close_price=entry_price,
+                             metadata_json=json_set(metadata_json,'$.closed_by_sl',1)""")
+        self.conn.execute("UPDATE m15_recovery_profiles SET updated_at=?", (self.now.isoformat(),))
+        self.conn.commit()
+        self.assertEqual(["short_buy"], locks())
+        self.assertEqual([], stopped_cases(self.conn, "B", "XAUUSD", self.armed_at))
+        from tests.test_live_worker import _make_env
+        env = _make_env(account_label="Demo")
+        config = replace(load_config(), database=self.config.database)
+        later = self.now + timedelta(minutes=15)
+        self.candles[-1]["time"] = self.now.isoformat()
+        with (
+            patch("semi_bot_trading.m15_recovery_worker.load_recovery_inputs", return_value=(self.candles, [], 2, 15)),
+            patch("semi_bot_trading.m15_recovery_worker._submit") as submit,
+        ):
+            for _ in range(2):
+                process_m15_recovery(self.conn, config, env, None, "XAUUSD", later)
+            submit.assert_not_called()
+            self.assertEqual(1, self.conn.execute("SELECT count(*) FROM m15_recovery_attempts").fetchone()[0])
+            self.conn.execute("UPDATE m15_recovery_profiles SET armed_at=?", (self.now.isoformat(),))
+            self.conn.commit()
+            self.assertEqual([], locks())
+            process_m15_recovery(self.conn, config, env, None, "XAUUSD", later)
+            submit.assert_called_once()
+
+    def _check_market_entry(self, returned_price):
+        from tests.test_live_worker import _fake_client, _fake_risk_manager, _make_env
+        from semi_bot_trading.live_worker import sync_closed_positions
+        from semi_bot_trading.m15_recovery_api import _response
+        self.now = datetime.now(timezone.utc)
+        self.armed_at = (self.now - timedelta(hours=1)).isoformat()
+        self.expiry = (self.now + timedelta(hours=2)).isoformat()
+        self.candles[-1].update(time=(self.now - timedelta(minutes=15)).isoformat(),
+                                open=99, high=101, low=91.5, close=92)
+        profile = RecoveryProfile()
+        case = profile.cases["short_buy"]
+        case.enabled, case.entry_mode = True, "market"
+        case.config.recovery_mode, case.config.recovery_price = "price", 3
+        case.config.trade_sessions.append("off_hours")
+        self._profile(profile)
+        config = replace(load_config(), database=self.config.database)
+        env = _make_env(account_label="Demo")
+        def levels():
+            return _response(self.conn, "XAUUSD", self.now)["attempts"][0]["levels"]
+        with (
+            patch("semi_bot_trading.m15_recovery_worker.load_recovery_inputs", return_value=(self.candles, [], 2, 15)),
+            patch("semi_bot_trading.live_worker.build_risk_manager", return_value=_fake_risk_manager()),
+            patch("semi_bot_trading.live_worker.is_weekend_no_new_trade_window", return_value=False),
+            patch("semi_bot_trading.live_worker.is_overnight_no_new_trade_window", return_value=False),
+        ):
+            broker = _fake_client(current_price=92, open_tickets={"11111"},
+                                  place_market_result={"order":11111, "deal":0, "price":returned_price, "retcode":10009})
+            broker.get_market_entry_fill.side_effect = [None, {"price":92.061, "position_id":"11111"}]
+            process_m15_recovery(self.conn, config, env, broker, "XAUUSD", self.now)
+            self.assertEqual(not returned_price, levels()["entry_pending"])
+            sync_closed_positions(self.conn, config, env, broker, "XAUUSD")
+            process_m15_recovery(self.conn, config, env, broker, "XAUUSD", self.now)
+            self.assertEqual(92.061, levels()["entry"])
+            self.assertFalse(levels()["entry_pending"])
+            self.assertEqual(92, self.conn.execute("SELECT entry_price FROM execution_requests").fetchone()[0])
+            broker.place_market_order.assert_called_once()
+            self.conn.execute("UPDATE trade_orders SET status='closed'")
+            self.conn.commit()
+            self.assertEqual(92.061, levels()["entry"])
+
     def test_shared_executor_sends_and_stops_opposite_limit_on_mock_mt5(self):
         from tests.test_live_worker import _fake_client, _fake_risk_manager, _make_env
 

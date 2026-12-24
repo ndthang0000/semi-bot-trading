@@ -3876,7 +3876,8 @@ def execute_candidate(
         broker_deal_id = str(result.get("deal") or "")
         fill_price = float(result.get("price") or 0)
         needs_fill_lookup = (
-            exec_order_type == "market" and candidate.get("playbook") == "quick_order_v1" and fill_price <= 0
+            exec_order_type == "market" and candidate.get("playbook") in ("quick_order_v1", M15_RECOVERY_PLAYBOOK)
+            and fill_price <= 0
         )
         fill = _lookup_market_entry_fill(client, broker_symbol, broker_order_id, broker_deal_id) if needs_fill_lookup else None
         fill_price = float(fill["price"]) if fill else fill_price or exec_entry
@@ -3918,6 +3919,8 @@ def execute_candidate(
             _record_market_entry_fill(trade_metadata, fill)
         elif needs_fill_lookup:
             trade_metadata["broker_entry_pending"] = True
+        elif exec_order_type == "market" and candidate.get("playbook") == M15_RECOVERY_PLAYBOOK:
+            trade_metadata["broker_position_entry_price"] = fill_price
         conn.execute(
             """
             INSERT INTO trade_orders (
@@ -4642,7 +4645,7 @@ def sync_closed_positions(
     """
     rows = conn.execute(
         """
-        SELECT id, side, entry_price, stop_loss, quantity, status, opened_at, metadata_json
+        SELECT id, side, order_type, entry_price, stop_loss, quantity, status, opened_at, metadata_json
         FROM trade_orders
         WHERE symbol = ?
           AND account_label = ?
@@ -4682,9 +4685,20 @@ def sync_closed_positions(
         already_closed = str(row["status"]) == "closed"
         broker_order_id = str(metadata.get("broker_order_id", ""))
         broker_deal_id = str(metadata.get("broker_deal_id", ""))
+        # Older M15 market orders could save a quote when MT5 returned zero.
+        recovery_market = metadata.get("playbook") == M15_RECOVERY_PLAYBOOK and row["order_type"] == "market"
+        if recovery_market and not metadata.get("broker_position_entry_price"):
+            metadata["broker_entry_pending"] = True
         if metadata.get("broker_entry_pending"):
             fill = _lookup_market_entry_fill(client, broker_symbol, broker_order_id, broker_deal_id)
             if fill:
+                plan = metadata.get("partial_take_profit")
+                if recovery_market and plan and not plan.get("done"):
+                    entry = float(fill["price"])
+                    risk = abs(entry - float(metadata.get("initial_stop_loss") or row["stop_loss"]))
+                    sign = 1 if row["side"] == "buy" else -1
+                    plan["trigger_price"] = round(entry + sign * risk * float(plan["trigger_r"]), 5)
+                    plan["breakeven_stop"] = round(entry + float(plan["breakeven_stop"]) - row["entry_price"], 5)
                 _record_market_entry_fill(metadata, fill)
                 conn.execute(
                     "UPDATE trade_orders SET entry_price = ?, metadata_json = ?, updated_at = ? WHERE id = ?",
@@ -4768,6 +4782,8 @@ def sync_closed_positions(
         except (TypeError, ValueError, ZeroDivisionError):
             pass
 
+        if deal.get("closed_by_sl") is not None:
+            metadata["closed_by_sl"] = deal["closed_by_sl"]
         metadata["broker_close_costs"] = {
             "gross_profit": round(gross_profit, 2),
             "commission": round(commission, 2),
@@ -4780,7 +4796,7 @@ def sync_closed_positions(
         if deal.get("open_price"):
             metadata["broker_position_entry_price"] = float(deal["open_price"])
         reconciled_entry = None
-        if broker_entry and metadata.pop("broker_entry_pending", None):
+        if broker_entry and (metadata.pop("broker_entry_pending", None) or recovery_market):
             reconciled_entry = float(broker_entry)
         conn.execute(
             """

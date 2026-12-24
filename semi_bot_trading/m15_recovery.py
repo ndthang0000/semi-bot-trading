@@ -188,9 +188,34 @@ def price_recovery(candidate_id, setup, quote, *, spread=0, tick_size=0):
     return levels
 
 
+def stopped_cases(conn, account, symbol, armed_at):
+    """Derive locks from durable orders, independent of UI history limits and Apply."""
+    from .live_worker import live_trade_idea_id
+
+    cases = {
+        live_trade_idea_id(a["id"], account_label=account): a["case_key"]
+        for a in conn.execute(
+            """SELECT id,case_key FROM m15_recovery_attempts
+               WHERE account_label=? AND symbol=? AND armed_at=?""", (account, symbol, armed_at),
+        )
+    }
+    if not cases:
+        return []
+    rows = conn.execute(
+        """SELECT trade_idea_id FROM trade_orders
+           WHERE source='live' AND account_label=? AND symbol=?
+             AND trade_idea_id IN (SELECT value FROM json_each(?))
+             AND (status='stopped' OR (status='closed' AND COALESCE(
+                 json_extract(metadata_json,'$.closed_by_sl'),
+                 (side='buy' AND close_price<=stop_loss) OR (side='sell' AND close_price>=stop_loss)
+             )))""", (account, symbol, json.dumps(list(cases))),
+    )
+    return sorted({cases[r["trade_idea_id"]] for r in rows})
+
+
 def execution_is_current(conn, candidate_id, account_label, symbol, now):
     row = conn.execute(
-        """SELECT p.updated_at,a.status,a.expires_at,a.signal_close,a.armed_at,p.armed_at AS profile_armed_at
+        """SELECT p.updated_at,a.status,a.expires_at,a.signal_close,a.armed_at,a.case_key,p.armed_at AS profile_armed_at
         FROM m15_recovery_attempts a JOIN m15_recovery_profiles p
           ON p.account_label=a.account_label AND p.symbol=a.symbol
         JOIN account_execution_controls ctl ON ctl.account_label=a.account_label
@@ -199,4 +224,5 @@ def execution_is_current(conn, candidate_id, account_label, symbol, now):
     ).fetchone()
     return bool(row and row["status"] == "executing" and row["armed_at"] == row["profile_armed_at"]
                 and dt(row["signal_close"]) > dt(row["updated_at"])
+                and row["case_key"] not in stopped_cases(conn, account_label, symbol, row["armed_at"])
                 and now < min(dt(row["expires_at"]), dt(row["signal_close"]) + SIGNAL_TTL))

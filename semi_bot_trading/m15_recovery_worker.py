@@ -8,7 +8,7 @@ from .db import account_is_retired
 from .line_reaction import dt
 from .line_reaction_worker import line_broker_tick_size
 from .m15_recovery import (
-    PLAYBOOK, SIGNAL_TTL, RecoveryProfile, execution_is_current, inspect_recovery,
+    PLAYBOOK, SIGNAL_TTL, RecoveryProfile, execution_is_current, inspect_recovery, stopped_cases,
     load_recovery_inputs, price_recovery, RecoveryPricingError, limit_deadline, persist_recovery_limit,
 )
 
@@ -190,6 +190,9 @@ def process_m15_recovery(conn, config, env, client, broker_symbol, now):
         decision["detail"] = "Recovery đủ điều kiện · chế độ quan sát, account execution đang tắt"
     conn.execute("BEGIN IMMEDIATE")
     try:
+        if setup and setup["case_key"] in stopped_cases(conn, account, symbol, profile_row["armed_at"]):
+            setup = None
+            decision["detail"] = "Case đã chạm SL · Dừng và Arm lại để giao dịch tiếp"
         still_armed = conn.execute(
             """UPDATE m15_recovery_profiles SET last_decision_json=? WHERE account_label=? AND symbol=?
                AND armed_at=? AND updated_at=? AND NOT EXISTS (
