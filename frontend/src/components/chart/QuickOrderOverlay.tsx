@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { ArrowDown, ArrowUp, Check, LoaderCircle, X } from "lucide-react";
-import { fetchNonRetiredAccountLabels } from "../../api/accounts";
+import { fetchTradingAccountLabels } from "../../api/accounts";
 import { useQueryClient } from "@tanstack/react-query";
 import { createQuickOrder, previewQuickOrder, type QuickOrderPreview, type QuickOrderSide, type QuickOrderType } from "../../api/quickOrder";
-import { DEFAULT_LIMIT_EXPIRY_MINUTES, quickOrderAccountLabels } from "../../lib/quickOrderConfig";
+import { DEFAULT_LIMIT_EXPIRY_MINUTES } from "../../lib/quickOrderConfig";
 import { useQuickOrderStore } from "../../store/quickOrderStore";
 
 type Level = "entry" | "stop" | "target";
@@ -120,9 +120,8 @@ export function QuickOrderOverlay({ symbol, chartPrice, plotWidth, priceToY, cli
     setPlaced(false);
     setPreview(null);
     setError(null);
-    void fetchNonRetiredAccountLabels().then((labels) => {
+    void fetchTradingAccountLabels().then((availableLabels) => {
       if (!active) return;
-      const availableLabels = quickOrderAccountLabels(labels);
       setAccounts(availableLabels);
       setSelectedAccounts(availableLabels);
       if (availableLabels.length > 0 && openedRevision === draftRevision.current) void loadPreview(availableLabels);

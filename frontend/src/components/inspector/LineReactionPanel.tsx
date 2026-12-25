@@ -52,7 +52,8 @@ export function LineReactionPanel({ symbol, showToast }: {
   const consumed = useRef<unknown>(null);
   const [accounts, setAccounts] = useState<LineAccount[]>([]);
   const [sessions, setSessions] = useState<LineSession[]>([]);
-  const [selectedAccounts, setSelectedAccounts] = useState<string[]>([]);
+  const [chosenAccounts, setSelectedAccounts] = useState<string[]>([]);
+  const selectedAccounts = chosenAccounts.filter(label => accounts.some(account => account.label === label));
   const [config, setConfig] = useState<Config>(defaults);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -69,8 +70,7 @@ export function LineReactionPanel({ symbol, showToast }: {
     };
     void refresh();
     void fetchLineAccounts().then(items => {
-      const online = items.filter(account => account.execution?.worker_status === "online").map(account => account.label);
-      if (active) { setAccounts(items); setSelectedAccounts(online); }
+      if (active) setAccounts(items);
     }).catch(e => { if (active) setError(String(e)); });
     const poll = window.setInterval(() => void refresh(), 5000);
     return () => { active = false; clearInterval(poll); };
@@ -233,7 +233,7 @@ export function LineReactionPanel({ symbol, showToast }: {
         <p className="text-[11px] text-slate-400">Risk theo cấu hình từng tài khoản. Một lệnh đồng thời/account.{config.recovery_side !== "opposite" && " Wave thiếu dữ liệu hoặc dưới 2R sẽ không vào lệnh."}</p>
         <div className="grid grid-cols-3 gap-2">
           <button disabled={busy || selectedAccounts.length === 0} className="flex items-center justify-center gap-1 rounded bg-cyan-700 p-2 text-xs disabled:opacity-40"><Save size={14} /> Save</button>
-          <button type="button" disabled={busy || selected.status === "armed" || selectedDirty} title={selected.status === "armed" ? "Setup đã Armed; bạn vẫn có thể chỉnh và Save" : "Lưu thay đổi Draft trước khi Arm"} className="flex items-center justify-center gap-1 rounded bg-emerald-700/80 p-2 text-xs disabled:opacity-40" onClick={() => void act(() => armLineReaction(selected.id), { successMessage: "Đã Arm Line Reaction.", errorPrefix: "Không thể Arm Line" })}><ShieldCheck size={14} /> {selected.status === "armed" ? "Armed" : "Arm"}</button>
+          <button type="button" disabled={busy || !selectedAccounts.length || selected.status === "armed" || selectedDirty} title={selected.status === "armed" ? "Setup đã Armed; bạn vẫn có thể chỉnh và Save" : "Lưu thay đổi Draft trước khi Arm"} className="flex items-center justify-center gap-1 rounded bg-emerald-700/80 p-2 text-xs disabled:opacity-40" onClick={() => void act(() => armLineReaction(selected.id), { successMessage: "Đã Arm Line Reaction.", errorPrefix: "Không thể Arm Line" })}><ShieldCheck size={14} /> {selected.status === "armed" ? "Armed" : "Arm"}</button>
           <button type="button" disabled={busy} className="flex items-center justify-center gap-1 rounded bg-rose-500/10 p-2 text-xs text-rose-300 disabled:opacity-40" onClick={() => {
             if (window.confirm(`Xóa Line ${selected.price.toFixed(2)} ${selected.direction.toUpperCase()}? Setup chưa khớp lệnh sẽ bị hủy trên các account đã chọn.`)) void act(() => cancelLineReaction(selected.id), { clearSelection: true, successMessage: "Đã xóa Line Reaction.", errorPrefix: "Không thể xóa Line" });
           }}><Trash2 size={14} /> Delete</button>

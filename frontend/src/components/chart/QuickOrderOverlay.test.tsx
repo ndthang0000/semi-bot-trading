@@ -3,18 +3,18 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import { fetchNonRetiredAccountLabels } from "../../api/accounts";
+import { fetchTradingAccountLabels } from "../../api/accounts";
 import { previewQuickOrder } from "../../api/quickOrder";
 import { useQuickOrderStore } from "../../store/quickOrderStore";
 import { QuickOrderOverlay } from "./QuickOrderOverlay";
 
-vi.mock("../../api/accounts", () => ({ fetchNonRetiredAccountLabels: vi.fn() }));
+vi.mock("../../api/accounts", () => ({ fetchTradingAccountLabels: vi.fn() }));
 vi.mock("../../api/quickOrder", () => ({ createQuickOrder: vi.fn(), previewQuickOrder: vi.fn() }));
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 it("allows dragging all Limit levels when the initial preview cannot load ATR", async () => {
-  vi.mocked(fetchNonRetiredAccountLabels).mockResolvedValue(["FTMO 10K"]);
+  vi.mocked(fetchTradingAccountLabels).mockResolvedValue(["FTMO 10K"]);
   vi.mocked(previewQuickOrder).mockRejectedValue(new Error("Buy Limit must be below the quote"));
   const host = document.createElement("div");
   document.body.appendChild(host);

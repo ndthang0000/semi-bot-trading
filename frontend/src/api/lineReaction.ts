@@ -1,3 +1,4 @@
+import { isTradingAccount } from "./accounts";
 import { authFetch } from "./auth";
 import type { LinePlan } from "../store/lineReactionStore";
 
@@ -5,6 +6,7 @@ export type LineSession = { value: string; label: string; start_utc: string; end
 export type LineReactionResponse = { plans: LinePlan[]; sessions: LineSession[] };
 export type LineAccount = {
   label: string;
+  dashboard_archived?: boolean;
   execution?: { worker_status?: string; heartbeat_at?: string | null };
 };
 
@@ -41,5 +43,5 @@ export async function fetchLineAccounts(): Promise<LineAccount[]> {
   if (!response.ok || !Array.isArray(data?.accounts)) throw new Error(`Không thể tải danh sách account (${response.status})`);
   return data.accounts
     .map((account: LineAccount & { account_label?: string }) => ({ ...account, label: account.label ?? account.account_label ?? "" }))
-    .filter((account: LineAccount) => Boolean(account.label) && account.execution?.worker_status !== "retired");
+    .filter((account: LineAccount) => Boolean(account.label) && isTradingAccount(account));
 }
