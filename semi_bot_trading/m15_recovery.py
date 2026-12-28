@@ -13,6 +13,7 @@ from .trading_sessions import selected_session_end
 from .zones import latest_atr
 
 PLAYBOOK = "m15_recovery_v1"
+M15_DURATION = timedelta(minutes=15)
 SIGNAL_TTL = timedelta(minutes=15)
 CaseKey = Literal["long_buy", "long_sell", "short_buy", "short_sell"]
 CASE_KEYS = ("long_buy", "long_sell", "short_buy", "short_sell")
@@ -61,11 +62,11 @@ def case_config(key, case):
 def load_recovery_inputs(conn, symbol, now):
     candles = [
         candle for candle in load_chart_candles(conn, symbol, "M15", 115, end=now.isoformat())
-        if dt(candle["time"]) + SIGNAL_TTL <= now
+        if dt(candle["time"]) + M15_DURATION <= now
     ]
     if not candles:
         return [], [], None, None
-    closed = dt(candles[-1]["time"]) + SIGNAL_TTL
+    closed = dt(candles[-1]["time"]) + M15_DURATION
     h1 = [
         candle for candle in load_chart_candles(conn, symbol, "H1", 500, end=closed.isoformat())
         if dt(candle["time"]) + timedelta(hours=1) <= closed
@@ -77,13 +78,18 @@ def inspect_recovery(conn, symbol, profile, candles, h1, atr, h1_atr, now, armed
     if not candles:
         return {"detail": "Chưa có nến M15 đã đóng"}, None
     candle = candles[-1]
-    closed = dt(candle["time"]) + SIGNAL_TTL
+    opened = dt(candle["time"])
+    closed = opened + M15_DURATION
     body = candle["close"] - candle["open"]
     decision = {
         "signal_close": closed.isoformat(),
         "long_size": candle["close"] - candle["low"],
         "short_size": candle["high"] - candle["close"],
     }
+    if opened < dt(armed_at):
+        return {**decision, "detail": "Bỏ qua nến mở trước lúc Arm"}, None
+    if not closed <= now < min(dt(expires_at), closed + SIGNAL_TTL):
+        return {**decision, "detail": "Nến chưa đóng hoặc tín hiệu đã hết hạn"}, None
     if body == 0:
         return {**decision, "detail": "Nến doji"}, None
     recovery = "long" if body > 0 else "short"
@@ -105,8 +111,6 @@ def inspect_recovery(conn, symbol, profile, candles, h1, atr, h1_atr, now, armed
     })
     if recovery_max_only(threshold, config):
         decision.update(threshold=config.max_recovery_price, max_only=True)
-    if closed <= dt(armed_at) or now >= min(dt(expires_at), closed + SIGNAL_TTL):
-        return {**decision, "detail": "Nến đóng trước Arm hoặc đã hết hạn tín hiệu"}, None
     if up_passed and down_passed:
         return {**decision, "detail": "Bỏ qua nến vì cả hai phía đều đạt ngưỡng"}, None
     if not (up_passed if recovery == "long" else down_passed):
@@ -224,5 +228,7 @@ def execution_is_current(conn, candidate_id, account_label, symbol, now):
     ).fetchone()
     return bool(row and row["status"] == "executing" and row["armed_at"] == row["profile_armed_at"]
                 and dt(row["signal_close"]) > dt(row["updated_at"])
+                and dt(row["signal_close"]) - M15_DURATION >= dt(row["armed_at"])
+                and dt(row["signal_close"]) <= now
                 and row["case_key"] not in stopped_cases(conn, account_label, symbol, row["armed_at"])
                 and now < min(dt(row["expires_at"]), dt(row["signal_close"]) + SIGNAL_TTL))

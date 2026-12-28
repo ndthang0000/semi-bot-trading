@@ -257,8 +257,10 @@ only controls visibility. Use Dừng to stop scanning and cancel unfilled Limits
 belonging to the previous Arm. Existing positions continue with their broker
 SL/TP and configured management.
 
-The worker evaluates only closed M15 candles newer than Arm and younger than
-15 minutes. It shares Line Reaction's recovery thresholds and rejects candles
+The worker requires the M15 candle to open at or after Arm and close less than
+15 minutes ago. Arming at 19:02 skips the 19:00 candle. The earliest eligible
+close is 19:30. Same-direction structural stops use the trigger and four
+preceding candles. It shares Line Reaction's recovery thresholds and rejects candles
 that exceed both sides' thresholds. Same-direction Auto uses the existing
 structural SL and Limit retracement logic. Explicit Market is skipped when the
 structural stop exceeds the cap. Opposite-direction cases use a 1 H1 ATR stop

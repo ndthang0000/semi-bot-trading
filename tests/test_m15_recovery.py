@@ -63,6 +63,39 @@ class M15RecoveryTest(unittest.TestCase):
         self.assertIsNotNone(setup, decision)
         return profile, setup
 
+    def test_arm_boundary_for_all_cases(self):
+        for key in ("long_buy", "long_sell", "short_buy", "short_sell"):
+            profile, _ = self._setup(key, "market")
+            opened = self.now - timedelta(minutes=15)
+            for delay, eligible in [(0, True), (0.001, False), (156, False)]:
+                arm = (opened + timedelta(seconds=delay)).isoformat()
+                decision, setup = inspect_recovery(
+                    self.conn, "XAUUSD", profile, self.candles, [], 2, 15, self.now, arm, self.expiry,
+                )
+                self.assertEqual(eligible, setup is not None, (key, decision))
+            next_bar = dict(self.candles[-1], time=self.now.isoformat())
+            _, setup = inspect_recovery(
+                self.conn, "XAUUSD", profile, self.candles + [next_bar], [], 2, 15,
+                self.now + timedelta(minutes=15), arm, self.expiry,
+            )
+            self.assertEqual(key, setup["case_key"])
+
+    def test_structural_stop_covers_trigger_beyond_prior_extreme(self):
+        for key, low, high, close, expected in (
+            ("long_buy", 85, 96, 95, 84.8),
+            ("short_sell", 104, 115, 105, 115.2),
+        ):
+            profile, _ = self._setup(key, "auto")
+            self.candles[-1].update(low=low, high=high, close=close, open=110 if key == "short_sell" else 90)
+            for atr, kind in ((15, "market"), (8, "limit")):
+                profile.cases[key].config.limit_offset = 0
+                _, setup = inspect_recovery(
+                    self.conn, "XAUUSD", profile, self.candles, [], 2, atr, self.now, self.armed_at, self.expiry,
+                )
+                levels = price_recovery("preview", setup, close, tick_size=0.01)
+                self.assertAlmostEqual(expected, levels["stop_loss"])
+                self.assertEqual(kind, levels["metadata"]["order_type"])
+
     def test_four_case_matrix_and_fixed_atr_limit(self):
         for key, mode in (("long_buy", "auto"), ("long_sell", "limit"), ("short_buy", "market"), ("short_sell", "auto")):
             with self.subTest(case=key):
@@ -184,6 +217,11 @@ class M15RecoveryTest(unittest.TestCase):
             attempt = _active_attempt(self.conn, "Demo", "XAUUSD")
             self.assertIsNotNone(attempt)
             self.assertTrue(execution_is_current(self.conn, attempt["id"], "Demo", "XAUUSD", self.now))
+            late_arm = (self.now - timedelta(minutes=12)).isoformat()
+            self.conn.execute("UPDATE m15_recovery_profiles SET armed_at=?", (late_arm,))
+            self.conn.execute("UPDATE m15_recovery_attempts SET armed_at=?", (late_arm,))
+            self.assertFalse(execution_is_current(self.conn, attempt["id"], "Demo", "XAUUSD", self.now))
+            self.conn.rollback()
             self.assertFalse(execution_is_current(self.conn, attempt["id"], "Demo", "XAUUSD", self.now + timedelta(minutes=15)))
             self.conn.execute("UPDATE m15_recovery_attempts SET status='closed'")
             self.conn.commit()

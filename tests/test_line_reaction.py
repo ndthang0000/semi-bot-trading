@@ -139,7 +139,7 @@ class TestLineReaction(unittest.TestCase):
         self.assertEqual("market", plan["metadata"]["order_type"])
         self.assertAlmostEqual(3606.313, plan["stop_loss"])
         standalone = evaluate_line(self.line, self.candles, 9.486143, 13.855286, self.now, require_line=False)
-        self.assertEqual(3616.954, standalone["stop_anchor"]["price"])
+        self.assertEqual(signal["stop_anchor"], standalone["stop_anchor"])
 
     def test_trigger_wick_stop_mode_uses_trigger_extreme_and_keeps_cap_limit(self):
         self.line["config"].update(recovery_mode="price", stop_mode="trigger_wick")
