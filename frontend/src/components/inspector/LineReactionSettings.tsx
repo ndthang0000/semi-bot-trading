@@ -170,7 +170,9 @@ export function LineReactionSettings({ config, setConfig, sessions, showToast, p
                 setConfig(current => ({ ...current, stop_mode: stopMode }));
               }} />
             <span>
-              <span className="block font-semibold">SL theo cực trị 4 nến M15 trước trigger</span>
+              <span className="block font-semibold">{recoveryEntryMode
+                ? "SL theo cực trị 4 nến M15 trước trigger"
+                : "SL theo cực trị 4 nến M15 trước và cả nến trigger"}</span>
               <span className="mt-0.5 block text-slate-400">Bỏ chọn để đặt SL theo râu nến trigger.</span>
             </span>
           </label>

@@ -106,26 +106,40 @@ class TestLineReaction(unittest.TestCase):
         self.line["config"]["recovery_mode"] = "average_body"
         self.assertIsNone(evaluate_line(self.line, self.candles[-5:], 2, 5, self.now))
 
-    def test_stop_uses_only_four_pretrigger_bars_and_keeps_anchor_when_converted_to_limit(self):
+    def test_stop_includes_trigger_and_keeps_extreme_when_converted_to_limit(self):
         self.line["config"].update(recovery_mode="price")
         self.candles[-6].update(low=80, high=120)
         self.candles[-3].update(low=96, high=104)
-        for direction, trigger, anchor, stop, entry, quote_offset in (
-            ("long", {"open": 100, "low": 95, "close": 107, "high": 108}, 96, 95.8, 103.8, 0),
-            ("short", {"open": 100, "low": 92, "close": 93, "high": 106}, 104, 104.9, 96.9, 0.7),
+        for direction, trigger, index, anchor, stop, entry, quote_offset in (
+            ("long", {"open": 100, "low": 95, "close": 107, "high": 108}, -1, 95, 94.8, 102.8, 0),
+            ("short", {"open": 100, "low": 92, "close": 93, "high": 106}, -1, 106, 106.9, 98.9, 0.7),
+            ("long", {"open": 100, "low": 97, "close": 107, "high": 108}, -3, 96, 95.8, 103.8, 0),
+            ("short", {"open": 100, "low": 92, "close": 93, "high": 103}, -3, 104, 104.9, 96.9, 0.7),
         ):
             with self.subTest(direction=direction):
                 self.line["direction"] = direction
                 self.candles[-1].update(trigger)
                 signal = evaluate_line(self.line, self.candles, 2, 8, self.now)
                 self.assertEqual(signal["stop_anchor"], {
-                    "price": anchor, "time": self.candles[-3]["time"], "lookback_bars": 4,
+                    "price": anchor, "time": self.candles[index]["time"], "lookback_bars": 4,
                 })
                 levels = price_line(self.line, signal, trigger["close"], stop_quote_offset=quote_offset)
                 self.assertAlmostEqual(levels["stop_loss"], stop)
                 self.assertAlmostEqual(levels["entry"], entry)
                 self.assertEqual(levels["metadata"]["stop_source"], "prior_m15_extreme")
                 self.assertEqual(levels["metadata"]["entry_discount"]["source"], "atr_cap_limit")
+
+    def test_line_3614_trigger_low_protects_market_stop(self):
+        self.line.update(price=3614.02, config=LineConfig(recovery_mode="price", recovery_price=9).model_dump())
+        for bar in self.candles[-5:-1]:
+            bar.update(open=3617, low=3616.954, high=3620, close=3618)
+        self.candles[-1].update(open=3617.077, high=3618.762, low=3607.262, close=3617.329)
+        signal = evaluate_line(self.line, self.candles, 9.486143, 13.855286, self.now)
+        plan = price_line(self.line, signal, 3618.642, tick_size=0.001)
+        self.assertEqual("market", plan["metadata"]["order_type"])
+        self.assertAlmostEqual(3606.313, plan["stop_loss"])
+        standalone = evaluate_line(self.line, self.candles, 9.486143, 13.855286, self.now, require_line=False)
+        self.assertEqual(3616.954, standalone["stop_anchor"]["price"])
 
     def test_trigger_wick_stop_mode_uses_trigger_extreme_and_keeps_cap_limit(self):
         self.line["config"].update(recovery_mode="price", stop_mode="trigger_wick")

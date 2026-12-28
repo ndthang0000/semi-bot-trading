@@ -133,10 +133,10 @@ is the source used by the Line Detail UI for names and UTC times.
 ## Entry, SL and expiry
 
 ATR period 14, M15/H1 closed data snapshotted at trigger.
-In the default `prior_m15_extreme` mode, LONG uses the lowest low of the four closed M15 candles
-before the trigger minus the M15 ATR buffer (default 0.1 ATR). For SHORT,
-it is the highest high of those four candles plus the buffer. The trigger
-candle still determines recovery. It is excluded from the SL lookback.
+In the default `prior_m15_extreme` mode, Line Reaction uses five closed M15
+candles including the trigger and its four predecessors. LONG uses the
+lowest low minus the M15 ATR buffer (default 0.1 ATR). SHORT uses the
+highest high plus the buffer. `lookback_bars` counts only the preceding bars.
 This mode needs all four preceding candles. Uncheck the SL option on a Draft
 or Armed Line to use `trigger_wick`, which anchors the stop to the trigger
 candle low for LONG or high for SHORT, plus the same outward ATR buffer.

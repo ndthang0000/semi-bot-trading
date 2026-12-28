@@ -225,7 +225,10 @@ def evaluate_line(line, candles, atr, h1_atr, now, *, require_line=True):
             **signal,
             "max_distance": h1_atr,
         }
-    anchor_candles = candles[-(lookback_bars + 1):-1] if lookback_bars else [candle]
+    anchor_candles = candles[-(lookback_bars + 1):]
+    # Standalone M15 Recovery keeps its previous four-bar anchor.
+    if lookback_bars and not require_line:
+        anchor_candles = anchor_candles[:-1]
     if sign == 1:
         anchor = min(anchor_candles, key=lambda item: item["low"])
         anchor_price = anchor["low"]
