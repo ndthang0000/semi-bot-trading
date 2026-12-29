@@ -3,6 +3,7 @@ import { create } from "zustand";
 export type AppPage = "chart" | "dashboard" | "journal" | "weekly-journal" | "calm";
 
 interface NavigationState {
+  recoveryRequested: boolean;
   activePage: AppPage;
   setPage: (page: AppPage) => void;
   journalAccount: string | null;
@@ -11,6 +12,7 @@ interface NavigationState {
 }
 
 export const useNavigationStore = create<NavigationState>((set) => ({
+  recoveryRequested: false,
   activePage: "chart",
   setPage: (page) => set({ activePage: page }),
   journalAccount: null,

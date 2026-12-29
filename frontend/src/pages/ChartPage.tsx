@@ -8,6 +8,7 @@ import { fetchAccountLabels } from "../api/accounts";
 import { fetchChartDrawings } from "../api/chartDrawings";
 import { ContextStrip } from "../components/ContextStrip";
 import { Inspector } from "../components/Inspector";
+import { useNavigationStore } from "../store/navigationStore";
 import { useAnalystPanel } from "../components/AnalystPanel";
 import { ManualReplayWorkspace } from "../components/ManualReplayWorkspace";
 import { ReplayControls } from "../components/ReplayControls";
@@ -82,6 +83,15 @@ function StandardChartPage({ newsData, onManualReplay }: ChartPageProps & { onMa
     : null;
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [mobileInspectorExpanded, setMobileInspectorExpanded] = useState(false);
+  const recoveryRequested = useNavigationStore(state => state.recoveryRequested);
+  useEffect(() => {
+    if (!recoveryRequested || isReplayRoute) return;
+    useNavigationStore.setState({ recoveryRequested: false });
+    const chart = useChartStore.getState();
+    if (!chart.selectedPlaybooks.includes("m15_recovery_v1")) chart.toggleSelectedPlaybook("m15_recovery_v1", true);
+    chart.setInspectorTab("recovery");
+    if (window.innerWidth < 1024) setMobileInspectorOpen(true);
+  }, [recoveryRequested, isReplayRoute]);
   const autoRefreshActive = !isReplayRoute && autoRefreshEnabled && startIndex === null && !at;
 
   const timelineQuery = useQuery({

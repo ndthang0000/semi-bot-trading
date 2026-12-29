@@ -71,12 +71,21 @@ export function remainingTime(expiresAt: string, now: number) {
   return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m remaining`;
 }
 
-function ArmedTargets({ targets }: Pick<Snapshot, "targets">) {
+export function useRecoverySettings() {
+  return useQuery({ queryKey, queryFn: () => request<Snapshot>(path), refetchInterval: 5000 });
+}
+
+export function useRecoveryClock() {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
+  return now;
+}
+
+function ArmedTargets({ targets }: Pick<Snapshot, "targets">) {
+  const now = useRecoveryClock();
   return <>{targets.map(row => {
     const active = Date.parse(row.expires_at) > now;
     return <div key={row.account} className="flex flex-wrap justify-between gap-2 text-xs">
@@ -93,7 +102,7 @@ export function M15RecoveryPanel() {
   const [selected, setSelected] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
   const accounts = useQuery({ queryKey: ["m15-recovery-accounts"], queryFn: fetchLineAccounts, refetchInterval: 15000 });
-  const query = useQuery({ queryKey, queryFn: () => request<Snapshot>(path), refetchInterval: 5000 });
+  const query = useRecoverySettings();
   const data = query.data;
   useEffect(() => {
     if (data?.armed) setSelected(null);
