@@ -72,7 +72,10 @@ export function Inspector({ accountLabels = [], payload, onZoneUpdated, analystP
   ];
   const activeSetupCount = setupCandidates.filter((candidate) => candidate.status !== "expired").length;
   const hasActiveSetups = activeSetupCount > 0;
-  const activeTab = requestedTab === "setups" && !hasActiveSetups ? "zones" : requestedTab;
+  const showRecovery = selectedPlaybooks.includes("m15_recovery_v1") && !isReplay && !payload?.replay;
+  const unavailable = (requestedTab === "setups" && !hasActiveSetups)
+    || (requestedTab === "recovery" && !showRecovery);
+  const activeTab = unavailable ? "zones" : requestedTab;
   const layerFilteredZones = showZones
     ? zones.filter(
         (zone) =>
@@ -93,7 +96,7 @@ export function Inspector({ accountLabels = [], payload, onZoneUpdated, analystP
   }, [selected?.kind, setActiveTab]);
 
   useEffect(() => {
-    if (payload && requestedTab !== activeTab) setActiveTab(activeTab);
+    if ((payload || requestedTab === "recovery") && requestedTab !== activeTab) setActiveTab(activeTab);
   }, [payload, requestedTab, activeTab, setActiveTab]);
 
   useEffect(() => {
@@ -121,7 +124,7 @@ export function Inspector({ accountLabels = [], payload, onZoneUpdated, analystP
     <aside className="relative grid h-full min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)] overflow-hidden bg-ink-900 lg:border-l lg:border-ink-700">
       {toast ? <Toast toast={toast} onClose={() => setToast(null)} /> : null}
       <div className="border-b border-ink-700 p-3">
-        <div className={`inspector-tabs grid gap-1 rounded-lg border border-ink-700 bg-ink-950 p-1 ${hasActiveSetups ? "grid-cols-4" : "grid-cols-3"}`}>
+        <div className="inspector-tabs grid grid-flow-col auto-cols-fr gap-1 rounded-lg border border-ink-700 bg-ink-950 p-1">
           <button
             className={`inline-flex h-9 items-center justify-center gap-2 rounded-md text-sm font-semibold transition ${
               activeTab === "zones" ? "bg-cyan-400/15 text-cyan-100" : "text-slate-400 hover:bg-ink-800 hover:text-slate-100"
@@ -133,6 +136,15 @@ export function Inspector({ accountLabels = [], payload, onZoneUpdated, analystP
             Zones
             <span className="rounded bg-ink-900 px-1.5 py-0.5 text-[10px] text-slate-400">{visibleZones.length + activeLineCount}</span>
           </button>
+          {showRecovery && <button
+            type="button"
+            aria-pressed={activeTab === "recovery"}
+            onClick={() => setActiveTab("recovery")}
+            className={`h-9 rounded-md transition ${activeTab === "recovery"
+              ? "bg-cyan-400/15 text-cyan-100" : "text-slate-400 hover:bg-ink-800 hover:text-slate-100"}`}
+          >
+            M15 Recovery
+          </button>}
           {hasActiveSetups && <button
             className={`inline-flex h-9 items-center justify-center gap-2 rounded-md text-sm font-semibold transition ${
               activeTab === "setups" ? "bg-cyan-400/15 text-cyan-100" : "text-slate-400 hover:bg-ink-800 hover:text-slate-100"
@@ -161,7 +173,9 @@ export function Inspector({ accountLabels = [], payload, onZoneUpdated, analystP
         </div>
       </div>
 
-      {activeTab === "analyst" ? analystPanel : activeTab === "zones" ? (
+      {activeTab === "recovery" ? (
+        <div className="min-h-0 overflow-y-auto overscroll-contain"><M15RecoveryPanel /></div>
+      ) : activeTab === "analyst" ? analystPanel : activeTab === "zones" ? (
         <ZonesTab
           importantZonesOnly={importantZonesOnly}
           onZoneUpdated={onZoneUpdated}
@@ -174,7 +188,6 @@ export function Inspector({ accountLabels = [], payload, onZoneUpdated, analystP
           symbol={symbol}
           showPriceAreas={showZones}
           showReactionLines={lineReactionSelected && !payload?.replay}
-          showM15Recovery={selectedPlaybooks.includes("m15_recovery_v1") && !isReplay && !payload?.replay}
         />
       ) : activeTab === "setups" ? (
         <SetupsPanel candidates={setupCandidates} m15Triggers={payload?.layers.m15_triggers ?? []} zones={zones} onChanged={onZoneUpdated} showToast={showToast} />
@@ -570,7 +583,6 @@ function ZonesTab({
   symbol,
   showPriceAreas,
   showReactionLines,
-  showM15Recovery,
 }: {
   selected: ReturnType<typeof useChartStore.getState>["selected"];
   visibleZones: PriceZone[];
@@ -583,13 +595,11 @@ function ZonesTab({
   symbol: string;
   showPriceAreas: boolean;
   showReactionLines: boolean;
-  showM15Recovery: boolean;
 }) {
   const [isImportOpen, setIsImportOpen] = useState(false);
   const swingId = selected?.kind === "structure" && readSwingType(selected.entity) ? selected.entity.id : null;
   return (
     <div className="min-h-0 overflow-y-auto overscroll-contain">
-      {showM15Recovery && <M15RecoveryPanel />}
       {isImportOpen ? (
         <ZoneImportModal
           onClose={() => setIsImportOpen(false)}

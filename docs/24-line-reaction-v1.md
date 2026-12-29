@@ -245,7 +245,8 @@ Fund news hard guards take priority. Filled trades retain normal SL/TP/partial h
 ### M15 Recovery playbook
 
 `m15_recovery_v1` uses one shared configuration per symbol in Playbooks → M15
-Recovery → Zones. Each Recovery Long/Short → BUY/SELL case has its own
+Recovery. Select the playbook in Realtime to reveal the M15 Recovery tab
+beside Zones. Each Recovery Long/Short → BUY/SELL case has its own
 threshold, sessions, entry mode, stop/target settings and pending Limit TTL.
 Save without selecting accounts. Arm captures the checked execution
 accounts for one timed session. Apply updates the shared settings for all active
