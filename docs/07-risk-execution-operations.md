@@ -355,14 +355,16 @@ Trade Inspector có thể queue ba command giảm exposure cho một trade `live
 đang `filled`:
 
 - `close_trade_position`: đóng toàn bộ volume còn lại tại market.
-- `partial_trade_position`: đóng 50% volume hiện tại rồi dời SL phần còn lại về
-  broker entry; nếu bước BE lỗi, partial vẫn được ghi `done` và worker chỉ retry
-  BE, không partial lần hai. Nếu SL đã tốt hơn entry thì giữ nguyên SL đó.
-- `break_even_trade_position`: giữ nguyên TP và dời SL về broker entry; nếu SL
-  hiện tại đã hòa vốn hoặc tốt hơn thì command thành công mà không gửi modify.
+- `partial_trade_position` đóng 50% volume hiện tại rồi dời SL phần còn lại về BE.
+  Nếu bước BE lỗi, partial vẫn được ghi `done` và worker chỉ retry BE.
+- `break_even_trade_position` giữ nguyên TP và dời SL về BE.
+
+Worker tính BE từ giá mở vị thế MT5 và spread Ask − Bid của chính tài khoản
+ở mỗi lần gửi hoặc thử lại. BUY cộng một spread, SELL trừ một spread.
+Nếu SL đã bằng hoặc tốt hơn mốc đó, worker giữ nguyên và không gửi modify.
 
 Auto partial và action `partial_trade_position` dùng cùng nguyên tắc giữ
-`initial_stop_loss`, đóng một phần rồi đưa phần còn lại về broker entry. Điểm
+`initial_stop_loss`, đóng một phần rồi đưa phần còn lại về BE. Điểm
 khác là auto chạy tại trigger R với fraction theo plan/account (mặc định 40%),
 còn action dashboard chạy ngay và đóng 50% volume hiện tại.
 

@@ -1004,19 +1004,11 @@ def _execute_trade_management_command(
             magic=env.mt5_magic,
             comment="Dashboard partial 50pct",
         )
-        already_protected = _position_stop_is_at_break_even(side, current_stop, entry)
-        if already_protected:
-            modify_result, modify_error = None, None
-        else:
-            modify_result, modify_error = _try_apply_break_even(
-                client,
-                broker_symbol=broker_symbol,
-                position_ticket=ticket,
-                stop_loss=entry,
-                take_profit=current_tp,
-                magic=env.mt5_magic,
-                comment="Dashboard partial BE",
-            )
+        modify_result, modify_error, be_stop, already_protected = _try_apply_break_even(
+            client, broker_symbol=broker_symbol, position_ticket=ticket,
+            side=side, entry=entry, current_stop=current_stop,
+            take_profit=current_tp, magic=env.mt5_magic, comment="Dashboard partial BE",
+        )
         partial.update({
             "enabled": True,
             "fraction": 0.5,
@@ -1026,7 +1018,7 @@ def _execute_trade_management_command(
             "manual_action": True,
             "closed_volume": close_volume,
             "remaining_volume_estimate": round(max(volume - close_volume, 0.0), 4),
-            "breakeven_stop": entry,
+            "breakeven_stop": be_stop,
             "breakeven_applied": modify_error is None,
             "breakeven_already_protected": already_protected,
             "close_result": close_result,
@@ -1045,20 +1037,16 @@ def _execute_trade_management_command(
             "modify_result": modify_result,
         })
         if modify_error is None and not already_protected:
-            current_stop = entry
+            current_stop = be_stop
     else:
-        already_protected = _position_stop_is_at_break_even(side, current_stop, entry)
-        modify_result: dict[str, Any] | None = None
-        if not already_protected:
-            modify_result = client.modify_position_sltp(
-                broker_symbol,
-                position_ticket=ticket,
-                stop_loss=entry,
-                take_profit=current_tp,
-                magic=env.mt5_magic,
-                comment="Dashboard break even",
-            )
-            current_stop = entry
+        modify_result, modify_error, be_stop, already_protected = _try_apply_break_even(
+            client, broker_symbol=broker_symbol, position_ticket=ticket,
+            side=side, entry=entry, current_stop=current_stop,
+            take_profit=current_tp, magic=env.mt5_magic, comment="Dashboard break even",
+        )
+        if modify_error is not None:
+            raise RuntimeError(modify_error)
+        current_stop = be_stop
         metadata["stop_management_state"] = "manual_breakeven"
         result.update({
             "break_even_applied": True,
@@ -4377,7 +4365,7 @@ def manage_open_trade_partial_take_profit(
         close_side = "sell" if side == "buy" else "buy"
         try:
             current_close_price = float(client.current_price_for_side(broker_symbol, close_side))
-            entry = float(row["entry_price"])
+            entry = float(position.get("price_open") or metadata.get("broker_position_entry_price") or row["entry_price"])
             trigger_price = float(plan["trigger_price"])
             position_volume = float(position.get("volume") or row["quantity"])
             fraction = min(max(float(plan.get("fraction") or 0.0), 0.0), 1.0)
@@ -4387,8 +4375,8 @@ def manage_open_trade_partial_take_profit(
         if position_volume <= 0:
             continue
         breakeven_only = fraction <= 0
-        be_stop = float(plan.get("breakeven_stop") or entry)
-        final_tp = float(plan.get("final_take_profit") or (json.loads(row["take_profit_json"] or "[]") or [0])[0])
+        current_stop = float(position.get("sl", row["stop_loss"]) or 0)
+        final_tp = float(position["tp"] if position.get("tp") is not None else plan.get("final_take_profit") or (json.loads(row["take_profit_json"] or "[]") or [0])[0])
         move_to_breakeven = plan.get("move_stop_to", "breakeven") == "breakeven"
         if breakeven_only and not move_to_breakeven:
             continue
@@ -4396,11 +4384,11 @@ def manage_open_trade_partial_take_profit(
         if plan.get("done"):
             if not move_to_breakeven or plan.get("breakeven_applied"):
                 continue
-            modify_result, modify_error = _try_apply_break_even(
+            modify_result, modify_error, be_stop, protected = _try_apply_break_even(
                 client,
                 broker_symbol=broker_symbol,
                 position_ticket=ticket,
-                stop_loss=be_stop,
+                side=side, entry=entry, current_stop=current_stop,
                 take_profit=final_tp,
                 magic=env.mt5_magic,
                 comment="Automatic BE" if breakeven_only else "BE after partial",
@@ -4419,7 +4407,7 @@ def manage_open_trade_partial_take_profit(
                 )
                 continue
             now = utc_now_iso()
-            plan["breakeven_applied"] = True
+            plan.update(breakeven_applied=True, breakeven_stop=be_stop, breakeven_already_protected=protected)
             plan["modify_result"] = modify_result
             plan["modify_error"] = None
             metadata["partial_take_profit"] = plan
@@ -4483,11 +4471,11 @@ def manage_open_trade_partial_take_profit(
         modify_result: dict[str, Any] | None = None
         modify_error: str | None = None
         if move_to_breakeven:
-            modify_result, modify_error = _try_apply_break_even(
+            modify_result, modify_error, be_stop, protected = _try_apply_break_even(
                 client,
                 broker_symbol=broker_symbol,
                 position_ticket=ticket,
-                stop_loss=be_stop,
+                side=side, entry=entry, current_stop=current_stop,
                 take_profit=final_tp,
                 magic=env.mt5_magic,
                 comment="Automatic BE" if breakeven_only else "BE after partial",
@@ -4523,6 +4511,8 @@ def manage_open_trade_partial_take_profit(
                 "inferred_from_position_volume": already_partially_closed,
             }
         )
+        if move_to_breakeven and modify_error is None:
+            plan.update(breakeven_stop=be_stop, breakeven_already_protected=protected)
         metadata["partial_take_profit"] = plan
         if breakeven_only and modify_error is None:
             metadata["stop_management_state"] = "automatic_breakeven"
@@ -4555,12 +4545,16 @@ def manage_open_trade_partial_take_profit(
         alert_title = (
             "Break-even activated" if breakeven_only and modify_error is None
             else "Break-even move pending" if breakeven_only
+            else "Partial TP" if not move_to_breakeven
             else "Partial TP + break-even" if modify_error is None
             else "Partial TP done; break-even pending"
         )
         alert_reason = [] if breakeven_only else [f"Closed {close_volume:g} lot at ~{current_close_price:.2f}"]
         alert_reason.append(
-            f"Moved SL to {be_stop:.2f}" if modify_error is None else f"BE move failed: {modify_error}"
+            "SL unchanged" if not move_to_breakeven
+            else f"BE move failed: {modify_error}" if modify_error is not None
+            else f"Kept SL at {be_stop:.2f}" if protected
+            else f"Moved SL to {be_stop:.2f}"
         )
         queue_alert(
             conn,
@@ -4587,12 +4581,30 @@ def _try_apply_break_even(
     *,
     broker_symbol: str,
     position_ticket: str,
-    stop_loss: float,
+    side: str,
+    entry: float,
+    current_stop: float,
     take_profit: float,
     magic: int,
     comment: str = "BE after partial",
-) -> tuple[dict[str, Any] | None, str | None]:
+) -> tuple[dict[str, Any] | None, str | None, float, bool]:
+    from math import isfinite
+    from .line_reaction import _round_to_tick
+    from .line_reaction_worker import line_broker_tick_size
+
     try:
+        tick = line_broker_tick_size(client, broker_symbol)
+        quote = client.get_current_quote(broker_symbol)
+        bid, ask = float(quote["bid"]), float(quote["ask"])
+        if not (0 < bid <= ask and isfinite(ask) and isfinite(entry) and entry > 0 and side in ("buy", "sell")):
+            raise ValueError("Invalid broker quote or position for break-even")
+        spread = ask - bid
+        target = entry + spread if side == "buy" else entry - spread
+        stop_loss = _round_to_tick(round(target, 10), tick, up=side == "buy")
+        if stop_loss <= 0:
+            raise ValueError("Invalid break-even price")
+        if _position_stop_is_at_break_even(side, current_stop, stop_loss):
+            return None, None, current_stop, True
         result = client.modify_position_sltp(
             broker_symbol,
             position_ticket=position_ticket,
@@ -4602,8 +4614,8 @@ def _try_apply_break_even(
             comment=comment,
         )
     except Exception as exc:
-        return None, str(exc)
-    return result, None
+        return None, str(exc), current_stop, False
+    return result, None, stop_loss, False
 
 
 def _round_lot_volume(value: float) -> float:

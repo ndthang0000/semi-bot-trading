@@ -285,7 +285,7 @@ export function TradeDetails({ trade, showToast }: { trade: TradeOrder; showToas
           {!breakevenOnly ? <TradeMetric label="Partial close" value={partialDone ? `${formatUnknownNumber(partialPlan.closed_volume)} lot` : "--"} /> : null}
           <TradeMetric
             label="BE SL"
-            value={breakevenApplied ? price(readNumber(partialPlan.breakeven_stop)) : partialDone ? "pending" : price(readNumber(partialPlan.breakeven_stop))}
+            value={breakevenApplied || metadata.backtest === true ? price(readNumber(partialPlan.breakeven_stop)) : partialDone ? "pending" : trade.side === "buy" ? "Entry + spread" : "Entry - spread"}
           />
         </div>
       ) : null}
@@ -387,7 +387,7 @@ function TradeManagementActions({
         <button
           className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md border border-cyan-300/35 bg-cyan-300/[0.08] px-2 text-xs font-semibold text-cyan-100 hover:bg-cyan-300/15 disabled:cursor-not-allowed disabled:opacity-35"
           disabled={disabled || busy || breakevenDone}
-          title={disabled ? "Disabled by discipline lock" : breakevenDone ? "Stop loss is already at entry or better" : "Move stop loss to the broker entry price"}
+          title={disabled ? "Disabled by discipline lock" : breakevenDone ? "Stop loss is already at entry or better" : "Move stop loss one current spread above entry for BUY or below entry for SELL"}
           type="button"
           onClick={() => onSelect("break_even")}
         >
@@ -424,9 +424,9 @@ function tradeActionConfirmation(action: TradeManagementAction): { title: string
     return { title: "Close this position now?", description: "The worker will close the full remaining broker position at market. Slippage may occur." };
   }
   if (action === "partial_50_be") {
-    return { title: "Take partial profit now?", description: "The worker will close 50% of the current position volume, then move the remaining stop loss to the broker entry price." };
+    return { title: "Take partial profit now?", description: "The worker will close 50% of the current position volume, then move the remaining stop loss one current spread above entry for BUY or below entry for SELL." };
   }
-  return { title: "Move stop loss to break even?", description: "The worker will preserve the current take profit and move the stop loss to the broker entry price. A better existing stop will not be degraded." };
+  return { title: "Move stop loss to break even?", description: "The worker will preserve the current take profit and move the stop loss one current spread above entry for BUY or below entry for SELL. A better existing stop will not be degraded." };
 }
 
 function tradeActionSuccessMessage(action: TradeManagementAction): string {

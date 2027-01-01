@@ -185,6 +185,7 @@ def _fake_client(
     client.current_price_for_side.return_value = current_price
     client.positions_count.return_value = positions
     client.get_current_spread.return_value = spread
+    client.get_current_quote.return_value = {"bid": current_price, "ask": current_price + spread, "spread": spread}
     if place_market_raises:
         client.place_market_order.side_effect = place_market_raises
     else:
@@ -365,19 +366,19 @@ class TestAccountExecutionCommands(unittest.TestCase):
                     magic=260612, comment="Dashboard partial 50pct",
                 )
                 client.modify_position_sltp.assert_called_once_with(
-                    "XAUUSDm", position_ticket="11111", stop_loss=3000.0,
+                    "XAUUSDm", position_ticket="11111", stop_loss=3000.3,
                     take_profit=3040.0, magic=260612, comment="Dashboard partial BE",
                 )
                 trade = conn.execute("SELECT stop_loss, metadata_json FROM trade_orders WHERE id = 'managed-trade'").fetchone()
                 metadata = json.loads(trade["metadata_json"])
                 partial = metadata["partial_take_profit"]
-                self.assertEqual(3000, trade["stop_loss"])
+                self.assertEqual(3000.3, trade["stop_loss"])
                 self.assertEqual(2980, metadata["initial_stop_loss"])
-                self.assertEqual(3000, metadata["current_stop_loss"])
+                self.assertEqual(3000.3, metadata["current_stop_loss"])
                 history = metadata["trade_management"]["history"][-1]
                 self.assertEqual(2980, history["initial_stop_loss"])
                 self.assertEqual(2980, history["stop_loss_before"])
-                self.assertEqual(3000, history["stop_loss_after"])
+                self.assertEqual(3000.3, history["stop_loss_after"])
                 self.assertTrue(partial["done"])
                 self.assertTrue(partial["breakeven_applied"])
                 self.assertEqual(0.1, partial["closed_volume"])
@@ -451,11 +452,11 @@ class TestAccountExecutionCommands(unittest.TestCase):
                 process_account_execution_commands(conn, config, env, client, "XAUUSDm")
 
                 client.modify_position_sltp.assert_called_once_with(
-                    "XAUUSDm", position_ticket="11111", stop_loss=3001.5,
+                    "XAUUSDm", position_ticket="11111", stop_loss=3001.2,
                     take_profit=2960.0, magic=260612, comment="Dashboard break even",
                 )
                 trade = conn.execute("SELECT stop_loss, metadata_json FROM trade_orders WHERE id = 'managed-trade'").fetchone()
-                self.assertEqual(3001.5, trade["stop_loss"])
+                self.assertEqual(3001.2, trade["stop_loss"])
                 self.assertEqual("manual_breakeven", json.loads(trade["metadata_json"])["stop_management_state"])
             finally:
                 conn.close()
@@ -1479,13 +1480,13 @@ class TestPartialTakeProfit(unittest.TestCase):
         client.modify_position_sltp.assert_called_once_with(
             "XAUUSDm",
             position_ticket="11111",
-            stop_loss=3000.0,
+            stop_loss=3000.3,
             take_profit=3050.0,
             magic=self._env.mt5_magic,
             comment="BE after partial",
         )
         row = self._conn.execute("SELECT stop_loss, metadata_json FROM trade_orders WHERE id = 'order-partial'").fetchone()
-        self.assertEqual(3000.0, row["stop_loss"])
+        self.assertEqual(3000.3, row["stop_loss"])
         metadata = json.loads(row["metadata_json"])
         self.assertTrue(metadata["partial_take_profit"]["done"])
         self.assertEqual(0.01, metadata["partial_take_profit"]["closed_volume"])
@@ -1513,7 +1514,7 @@ class TestPartialTakeProfit(unittest.TestCase):
         client.modify_position_sltp.assert_called_once_with(
             "XAUUSDm",
             position_ticket="11111",
-            stop_loss=3000.0,
+            stop_loss=3000.3,
             take_profit=3050.0,
             magic=self._env.mt5_magic,
             comment="Automatic BE",
@@ -1522,7 +1523,7 @@ class TestPartialTakeProfit(unittest.TestCase):
             "SELECT stop_loss,metadata_json FROM trade_orders WHERE id='order-partial'"
         ).fetchone()
         saved = json.loads(row["metadata_json"])
-        self.assertEqual(3000.0, row["stop_loss"])
+        self.assertEqual(3000.3, row["stop_loss"])
         self.assertEqual("automatic_breakeven", saved["stop_management_state"])
         self.assertTrue(saved["partial_take_profit"]["done"])
         self.assertTrue(saved["partial_take_profit"]["breakeven_applied"])
@@ -1532,7 +1533,7 @@ class TestPartialTakeProfit(unittest.TestCase):
         ).fetchone()
         payload = json.loads(alert["message_payload_json"])
         self.assertEqual("Break-even activated", payload["title"])
-        self.assertEqual(["Moved SL to 3000.00"], payload["reason"])
+        self.assertEqual(["Moved SL to 3000.30"], payload["reason"])
 
     def test_partial_take_profit_does_not_repeat_after_done(self):
         self._insert_open_order(done=True)
@@ -1582,6 +1583,21 @@ class TestPartialTakeProfit(unittest.TestCase):
         self.assertTrue(metadata["partial_take_profit"]["done"])
         self.assertTrue(metadata["partial_take_profit"]["inferred_from_position_volume"])
 
+    def test_partial_be_missing_quote_and_better_stop(self):
+        self._insert_open_order()
+        client = _fake_client(current_price=3026.0, open_tickets={"11111"})
+        position = {"ticket": "11111", "side": "buy", "volume": 0.02, "price_open": 3000, "sl": 2980, "tp": 3050}
+        client.get_open_positions.return_value = [position]
+        client.get_current_quote.return_value = {"bid": 3026, "ask": 3025}
+        manage_open_trade_partial_take_profit(self._conn, self._config, self._env, client, "XAUUSDm")
+        self.assertFalse(self._metadata()["partial_take_profit"]["breakeven_applied"])
+        position.update(sl=3002, volume=0.01)
+        client.get_current_quote.return_value = {"bid": 3026, "ask": 3026.58}
+        manage_open_trade_partial_take_profit(self._conn, self._config, self._env, client, "XAUUSDm")
+        client.close_partial_position.assert_called_once()
+        client.modify_position_sltp.assert_not_called()
+        self.assertEqual(self._metadata()["partial_take_profit"]["breakeven_stop"], 3002)
+
     def test_partial_take_profit_retries_break_even_after_previous_modify_failure(self):
         self._insert_open_order(done=True)
         metadata = self._metadata()
@@ -1592,15 +1608,16 @@ class TestPartialTakeProfit(unittest.TestCase):
             (json.dumps(metadata),),
         )
         self._conn.commit()
-        client = _fake_client(current_price=3026.0, open_tickets={"11111"})
+        client = _fake_client(current_price=3026.0, spread=0.58, open_tickets={"11111"})
         client.get_open_positions.return_value = [
-            {"ticket": "11111", "side": "buy", "volume": 0.01, "price_open": 3000.0, "sl": 2980.0, "tp": 3050.0}
+            {"ticket": "11111", "side": "buy", "volume": 0.01, "price_open": 3000.12, "sl": 2980.0, "tp": 3050.0}
         ]
 
         manage_open_trade_partial_take_profit(self._conn, self._config, self._env, client, "XAUUSDm")
 
         client.close_partial_position.assert_not_called()
         client.modify_position_sltp.assert_called_once()
+        self.assertEqual(client.modify_position_sltp.call_args.kwargs["stop_loss"], 3000.70)
         metadata = self._metadata()
         self.assertTrue(metadata["partial_take_profit"]["breakeven_applied"])
         self.assertIsNone(metadata["partial_take_profit"]["modify_error"])
