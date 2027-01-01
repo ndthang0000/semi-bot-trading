@@ -113,7 +113,7 @@ describe("ChartDrawingLayer Volume Profile selection", () => {
         selectedId={null}
         onSelect={onSelect}
         onDelete={vi.fn()}
-        onMoveStart={vi.fn()}
+
         onRangeMoveStart={vi.fn()}
       />,
     ));

@@ -1,3 +1,4 @@
+import { ChartNotes } from "./chart/ChartNotes";
 import { displayPlaybook } from "../lib/playbookLabel";
 import type { LineDraft } from "../store/lineReactionStore";
 import { lineDraftFromPoints } from "./chart/lineDrawing";
@@ -242,7 +243,6 @@ export function TradingChart({ payload, illustration, drawings = [], spread, new
   const [drawingPlotWidth, setDrawingPlotWidth] = useState(0);
   const [drawingMessage, setDrawingMessage] = useState<string | null>(null);
   const [pendingNote, setPendingNote] = useState<PendingChartNote | null>(null);
-  const [noteContent, setNoteContent] = useState("");
   const [candleLabel, setCandleLabel] = useState<{ priceY: number; scaleWidth: number; isUp: boolean; chartHeight: number } | null>(null);
   const [selectedCandle, setSelectedCandle] = useState<ChartCandle | null>(null);
   const [selectedCandleMarker, setSelectedCandleMarker] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
@@ -261,7 +261,6 @@ export function TradingChart({ payload, illustration, drawings = [], spread, new
   const drawingInteractionRef = useRef<{ tool: "fib_standard" | "fib_ote" | "volume_profile"; start: DrawingPoint } | null>(null);
   const fibExtensionAnchorsRef = useRef<DrawingPoint[]>([]);
   const measureStartRef = useRef<DrawingPoint | null>(null);
-  const drawingMoveRef = useRef<{ drawing: ChartDrawing; startX: number; startY: number; moved: boolean } | null>(null);
   const drawingRangeMoveRef = useRef<{ drawing: ChartDrawing; anchorIndex: number; moved: boolean } | null>(null);
   const drawingDraftAnchorRef = useRef<{ id: string; anchors: ChartDrawingAnchor[] } | null>(null);
   const payloadRef = useRef(payload);
@@ -1000,7 +999,7 @@ export function TradingChart({ payload, illustration, drawings = [], spread, new
   const chartDrawingPointFromPointer = useCallback((clientX: number, clientY: number): DrawingPoint | null => {
     const point = drawingPointFromPointer(clientX, clientY);
     const current = payloadRef.current;
-    if (!point || !current.replay?.manual_session || !drawingToolRef.current.startsWith("fib_")) return point;
+    if (!point || !current.replay?.manual_session || (!drawingToolRef.current.startsWith("fib_") && drawingToolRef.current !== "note")) return point;
     const lastCandle = current.layers.candles.at(-1);
     if (!lastCandle) return point;
     const lastTime = toUnixTime(lastCandle.time);
@@ -1078,8 +1077,8 @@ export function TradingChart({ payload, illustration, drawings = [], spread, new
       return;
     }
     if (drawingTool === "note") {
+      useChartStore.getState().setShowNotes(true);
       setPendingNote({ anchor: { time: point.time, price: point.price }, x: point.x, y: point.y });
-      setNoteContent("");
       return;
     }
     if (drawingTool === "measure") {
@@ -1202,56 +1201,6 @@ export function TradingChart({ payload, illustration, drawings = [], spread, new
     }
   }, [deleteDrawing, onDrawingsChanged]);
 
-  const beginMoveDrawing = useCallback((event: ReactPointerEvent<HTMLButtonElement>, drawing: ChartDrawing) => {
-    if (drawing.locked || drawing.drawing_type !== "note") return;
-    event.preventDefault();
-    event.stopPropagation();
-    setSelectedDrawingId(drawing.id);
-    drawingMoveRef.current = { drawing, startX: event.clientX, startY: event.clientY, moved: false };
-  }, []);
-
-  useEffect(() => {
-    const move = (event: PointerEvent) => {
-      const moving = drawingMoveRef.current;
-      if (!moving) return;
-      if (!moving.moved && Math.hypot(event.clientX - moving.startX, event.clientY - moving.startY) < 4) return;
-      moving.moved = true;
-      const point = drawingPointFromPointer(event.clientX, event.clientY);
-      if (!point) return;
-      event.preventDefault();
-      drawingDraftAnchorRef.current = { id: moving.drawing.id, anchors: [{ time: point.time, price: point.price }] };
-      scheduleOverlayRecalc();
-    };
-    const finish = (event: PointerEvent) => {
-      const moving = drawingMoveRef.current;
-      if (!moving) return;
-      drawingMoveRef.current = null;
-      if (!moving.moved) return;
-      const point = drawingPointFromPointer(event.clientX, event.clientY);
-      if (!point) {
-        drawingDraftAnchorRef.current = null;
-        scheduleOverlayRecalc();
-        return;
-      }
-      void editDrawing(moving.drawing, { anchors: [{ time: point.time, price: point.price }] })
-        .then(() => {
-          setDrawingMessage("Đã di chuyển note.");
-          onDrawingsChanged?.();
-        })
-        .catch((error) => setDrawError(error instanceof Error ? error.message : "Could not move note."))
-        .finally(() => {
-          drawingDraftAnchorRef.current = null;
-          scheduleOverlayRecalc();
-        });
-    };
-    window.addEventListener("pointermove", move, { passive: false });
-    window.addEventListener("pointerup", finish);
-    return () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", finish);
-    };
-  }, [drawingPointFromPointer, editDrawing, onDrawingsChanged, scheduleOverlayRecalc]);
-
   const beginRangeMoveDrawing = useCallback((event: ReactPointerEvent<HTMLButtonElement>, drawing: ChartDrawing, anchorIndex: number) => {
     if (drawing.locked || drawing.drawing_type !== "volume_profile_fixed_range") return;
     event.preventDefault();
@@ -1317,7 +1266,8 @@ export function TradingChart({ payload, illustration, drawings = [], spread, new
 
   useEffect(() => {
     const hotkeys = (event: KeyboardEvent) => {
-      if (payloadRef.current.replay?.manual_session) return;
+      if (payloadRef.current.replay?.manual_session && !practiceDrawings) return;
+      if (containerRef.current?.parentElement?.querySelector('.cn-paper[data-editing="true"]')) return;
       const selectedLineId = useLineReactionStore.getState().selectedId;
       if (event.key === "Escape" && selectedLineId && !payloadRef.current.replay) {
         useLineReactionStore.getState().select(null);
@@ -1350,7 +1300,7 @@ export function TradingChart({ payload, illustration, drawings = [], spread, new
           }).catch(error => window.alert(error instanceof Error ? error.message : "Không thể xóa Line"));
       } else if ((event.key === "Delete" || event.key === "Backspace") && selectedDrawingId && (!payloadRef.current.replay?.manual_session || practiceDrawings)) {
         const drawing = drawingsRef.current.find((item) => item.id === selectedDrawingId);
-        if (drawing) {
+        if (drawing && (drawing.drawing_type !== "note" || useChartStore.getState().showNotes)) {
           event.preventDefault();
           void removeDrawing(drawing);
         }
@@ -2328,6 +2278,23 @@ export function TradingChart({ payload, illustration, drawings = [], spread, new
           clientYToPrice={priceFromClientY}
         />
       ) : null}
+      <ChartNotes drawings={renderedDrawings} pending={pendingNote} selected={selectedDrawingId}
+        width={drawingPlotWidth} height={containerRef.current?.clientHeight ?? 500}
+        readOnly={!!payload.replay?.manual_session && !practiceDrawings}
+        point={drawingPointFromPointer}
+        select={id => {
+          setSelectedDrawingId(id);
+          if (id) { setSelectedCandle(null); setSelected(null); }
+        }}
+        cancel={() => { setPendingNote(null); changeDrawingTool("cursor"); }}
+        create={(anchor, properties, content) => persistDrawing("note", [anchor], properties, content)}
+        update={async (drawing, patch) => {
+          const next = await editDrawing(drawing, patch);
+          onDrawingsChanged?.();
+          return next;
+        }}
+        remove={drawing => void removeDrawing(drawing)}
+      />
       {payload.replay?.manual_session && !practiceDrawings ? (
         <ChartDrawingLayer
           drawings={renderedDrawings}
@@ -2338,7 +2305,7 @@ export function TradingChart({ payload, illustration, drawings = [], spread, new
           selectedId={null}
           onSelect={() => undefined}
           onDelete={() => undefined}
-          onMoveStart={() => undefined}
+
           onRangeMoveStart={() => undefined}
         />
       ) : <ChartDrawingControls
@@ -2354,11 +2321,9 @@ export function TradingChart({ payload, illustration, drawings = [], spread, new
         measureHasStart={measureStartRef.current !== null}
         fibExtensionAnchorCount={fibExtensionPreview?.anchors.length ?? 0}
         pendingNote={pendingNote}
-        noteContent={noteContent}
-        chartWidth={containerRef.current?.clientWidth ?? 320}
         message={drawingMessage}
         onDelete={(drawing) => void removeDrawing(drawing)}
-        onMoveStart={beginMoveDrawing}
+
         onRangeMoveStart={beginRangeMoveDrawing}
         onVolumeProfileSettingsSave={(drawing, settings) => void saveVolumeProfileSettings(drawing, settings)}
         onDrawingDeselect={() => setSelectedDrawingId(null)}
@@ -2372,18 +2337,6 @@ export function TradingChart({ payload, illustration, drawings = [], spread, new
         onPointerMove={handleDrawingHover}
         onPointerLeave={() => {
           if (drawingTool === "copy_price") setCopyPriceGuide(null);
-        }}
-        onNoteContentChange={setNoteContent}
-        onSaveNote={() => {
-          const content = noteContent.trim();
-          if (!content || !pendingNote) return;
-          void persistDrawing("note", [pendingNote.anchor], {}, content);
-          setPendingNote(null);
-          setNoteContent("");
-        }}
-        onCancelNote={() => {
-          setPendingNote(null);
-          changeDrawingTool("cursor");
         }}
       />}
       {onReplayStartPick ? (

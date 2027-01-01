@@ -1,0 +1,137 @@
+.chart-note {
+  position: absolute;
+  line-height: 1.45;
+}
+.cn-paper {
+  position: relative;
+  border: 1px solid;
+  border-radius: 7px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  touch-action: none;
+  user-select: none;
+}
+.cn-paper[data-selected="true"] {
+  outline: 1px solid #46deda;
+  outline-offset: 1px;
+}
+.cn-paper[data-editing="true"] {
+  background-image: linear-gradient(#101a2699, #101a2699) !important;
+  touch-action: auto;
+}
+.cn-paper > div,
+.cn-paper textarea {
+  display: block;
+  width: 100%;
+  padding: 7px 10px;
+}
+.cn-paper textarea {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  resize: none;
+  outline: none;
+  border: none;
+  overflow: hidden;
+  user-select: text;
+}
+.cn-paper [data-resize] {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 19px;
+  height: 19px;
+  cursor: ew-resize;
+  background: linear-gradient(
+    135deg,
+    transparent 60%,
+    #46deda 61% 68%,
+    transparent 69%
+  );
+}
+.cn-tools {
+  position: absolute;
+  background: #141d29;
+  color: #cedbea;
+  border: 1px solid #36465b;
+  border-radius: 10px;
+  padding: 4px;
+  box-shadow: 0 5px 18px #0008;
+  font: 13px system-ui;
+}
+.cn-tools button,
+.cn-tools select,
+.cn-paper > button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  height: 30px;
+  min-width: 29px;
+  border-radius: 6px;
+}
+.cn-tools select {
+  background: #202e40;
+  max-width: 44px;
+}
+.cn-paper > button {
+  width: 100%;
+}
+.cn-tools button:hover,
+.cn-tools button[aria-pressed="true"] {
+  background: #254356;
+  color: #70f4ea;
+}
+.cn-tools .cn-save {
+  background: #56dacf;
+  color: #06272c;
+}
+.cn-tools .cn-delete,
+.cn-tools [role="alert"] {
+  color: #ff95a1;
+}
+.cn-actions,
+.cn-options > div,
+.cn-options label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  overflow-x: auto;
+  gap: 2px;
+}
+.cn-options {
+  padding: 4px;
+  border-top: 1px solid #344050;
+  margin-top: 3px;
+}
+.cn-options button {
+  flex: 1;
+}
+.cn-options span {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+}
+.cn-options input {
+  flex: 1;
+  min-width: 50px;
+  accent-color: #53ded2;
+}
+.cn-options label {
+  padding: 3px 6px;
+  gap: 10px;
+}
+@media (pointer: coarse) {
+  .cn-tools button,
+  .cn-tools select {
+    height: 36px;
+    min-width: 34px;
+  }
+  .cn-paper textarea {
+    font-size: max(16px, 1em);
+  }
+  .cn-paper [data-resize] {
+    width: 28px;
+    height: 28px;
+  }
+}

@@ -1,4 +1,4 @@
-import { Lock, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import type { ChartDrawing, VolumeProfileRow } from "../../types";
 
@@ -19,7 +19,7 @@ type Props = {
   selectedId: string | null;
   onSelect: (drawing: ChartDrawing) => void;
   onDelete: (drawing: ChartDrawing) => void;
-  onMoveStart: (event: ReactPointerEvent<HTMLButtonElement>, drawing: ChartDrawing) => void;
+
   onRangeMoveStart: (event: ReactPointerEvent<HTMLButtonElement>, drawing: ChartDrawing, anchorIndex: number) => void;
 };
 
@@ -47,7 +47,7 @@ export function volumeProfileBarWidth(rangeWidth: number, widthPct: number, magn
   return rangeWidth * Math.min(100, Math.max(10, widthPct)) / 100 * magnitude / maxMagnitude;
 }
 
-export function ChartDrawingLayer({ drawings: allDrawings, measure, fibExtensionPreview, priceGuide, plotWidth, selectedId, onSelect, onDelete, onMoveStart, onRangeMoveStart }: Props) {
+export function ChartDrawingLayer({ drawings: allDrawings, measure, fibExtensionPreview, priceGuide, plotWidth, selectedId, onSelect, onDelete, onRangeMoveStart }: Props) {
   const drawings = allDrawings.filter(({ drawing, points }) => {
     if (drawing.drawing_type !== "volume_profile_fixed_range" || points.length !== 2) return true;
     const left = Math.min(points[0].x, points[1].x);
@@ -112,23 +112,6 @@ export function ChartDrawingLayer({ drawings: allDrawings, measure, fibExtension
         ) : null}
       </svg>
 
-      {drawings.map(({ drawing, points }) => drawing.drawing_type === "note" && points[0] ? (
-        <button
-          key={drawing.id}
-          className={`pointer-events-auto absolute max-w-64 -translate-y-full rounded-lg border px-3 py-2 text-left text-xs shadow-xl backdrop-blur ${
-            drawing.id === selectedId ? "border-cyan-300 bg-cyan-950/95 text-cyan-50" : "border-amber-300/45 bg-[#19170f]/94 text-amber-50"
-          }`}
-          style={{ left: points[0].x + 7, top: points[0].y - 6 }}
-          title="Click để chọn ghi chú"
-          type="button"
-          onClick={() => onSelect(drawing)}
-          onPointerDown={(event) => onMoveStart(event, drawing)}
-        >
-          {drawing.locked ? <Lock className="mb-1 inline text-amber-300" size={11} /> : null}
-          <span className="block whitespace-pre-wrap break-words">{drawing.content}</span>
-        </button>
-      ) : null)}
-
       {drawings.map(({ drawing, points, volumeProfile }) => {
         if (drawing.drawing_type !== "volume_profile_fixed_range" || points.length !== 2 || !volumeProfile) return null;
         const left = Math.min(points[0].x, points[1].x);
@@ -168,7 +151,7 @@ export function ChartDrawingLayer({ drawings: allDrawings, measure, fibExtension
         ))
       ) : null)}
 
-      {selectedId ? (
+      {selectedId && !allDrawings.some(item => item.drawing.id === selectedId && item.drawing.drawing_type === "note") ? (
         <button
           className="pointer-events-auto absolute bottom-16 right-4 flex items-center gap-2 rounded-lg border border-rose-400/40 bg-rose-950/90 px-3 py-2 text-xs font-semibold text-rose-100 shadow-lg hover:bg-rose-900"
           type="button"

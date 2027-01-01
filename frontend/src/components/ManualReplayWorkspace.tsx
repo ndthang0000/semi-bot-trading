@@ -53,8 +53,10 @@ export function ManualReplayWorkspace({ onExit, startAt }: { onExit: () => void;
   const addEntityKind = useChartStore((state) => state.addEntityKind);
   const setAddEntityKind = useChartStore((state) => state.setAddEntityKind);
   const showEma = useChartStore((state) => state.showEma);
+  const showNotes = useChartStore((state) => state.showNotes);
   const showStructure = useChartStore((state) => state.showStructure);
   const setShowEma = useChartStore((state) => state.setShowEma);
+  const setShowNotes = useChartStore((state) => state.setShowNotes);
   const setShowStructure = useChartStore((state) => state.setShowStructure);
   const setShowVolumeProfiles = useChartStore((state) => state.setShowVolumeProfiles);
   const setSelected = useChartStore((state) => state.setSelected);
@@ -207,8 +209,8 @@ export function ManualReplayWorkspace({ onExit, startAt }: { onExit: () => void;
       return updated;
     }
     if (drawTemporarily) throw new Error("Drawing này thuộc phiên đã lưu.");
-    const { id, symbol, drawing_type, origin_timeframe, visible_timeframes, anchors, properties, content } = drawing;
-    return (await savePracticeDrawing({ symbol, drawing_type, origin_timeframe, visible_timeframes, anchors, properties, content, ...patch }, id))!;
+    const { id, symbol, drawing_type, origin_timeframe, visible_timeframes, anchors, properties, content, locked } = drawing;
+    return (await savePracticeDrawing({ symbol, drawing_type, origin_timeframe, visible_timeframes, anchors, properties, content, locked, ...patch }, id))!;
   }
 
   async function removeDrawing(drawing: ChartDrawing) {
@@ -314,6 +316,7 @@ export function ManualReplayWorkspace({ onExit, startAt }: { onExit: () => void;
             <option value={150}>150 nến</option><option value={300}>300 nến</option><option value={600}>600 nến</option>
           </select>
           <button type="button" className={button} aria-pressed={showStructure} onClick={() => setShowStructure(!showStructure)}>Swing</button>
+          <button type="button" className={button} aria-pressed={showNotes} onClick={() => setShowNotes(!showNotes)}>Notes</button>
           <button type="button" className={button} aria-pressed={showEma} onClick={() => setShowEma(!showEma)}>EMA</button>
           {active.finished ? <span className="text-xs text-slate-300">Vẽ tạm</span> : (
             <button type="button" className={button + (temporaryMode ? " border-cyan-400 text-cyan-200" : "")}

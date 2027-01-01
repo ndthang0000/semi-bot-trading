@@ -58,6 +58,7 @@ type ChartState = {
   showStructure: boolean;
   showEma: boolean;
   showVolumeProfiles: boolean;
+  showNotes: boolean;
   showIntradayLevels: boolean;
   showBrokenIntradayLevels: boolean;
   showH1ImpulseCandidates: boolean;
@@ -88,6 +89,7 @@ type ChartState = {
   setShowStructure: (showStructure: boolean) => void;
   setShowEma: (showEma: boolean) => void;
   setShowVolumeProfiles: (show: boolean) => void;
+  setShowNotes: (show: boolean) => void;
   setShowIntradayLevels: (showIntradayLevels: boolean) => void;
   setShowBrokenIntradayLevels: (show: boolean) => void;
   setShowH1ImpulseCandidates: (show: boolean) => void;
@@ -125,6 +127,7 @@ export const useChartStore = create<ChartState>()(
       showStructure: true,
       showEma: false,
       showVolumeProfiles: true,
+      showNotes: true,
       showIntradayLevels: true,
       showBrokenIntradayLevels: false,
       showH1ImpulseCandidates: true,
@@ -211,6 +214,7 @@ export const useChartStore = create<ChartState>()(
         })),
       setShowEma: (showEma) => set({ showEma }),
       setShowVolumeProfiles: (showVolumeProfiles) => set({ showVolumeProfiles }),
+      setShowNotes: (showNotes) => set({ showNotes }),
       setShowIntradayLevels: (showIntradayLevels) => set({ showIntradayLevels }),
       setShowBrokenIntradayLevels: (showBrokenIntradayLevels) => set({ showBrokenIntradayLevels }),
       setShowH1ImpulseCandidates: (showH1ImpulseCandidates) => set({ showH1ImpulseCandidates }),
@@ -329,6 +333,7 @@ export const useChartStore = create<ChartState>()(
         showStructure: state.showStructure,
         showEma: state.showEma,
         showVolumeProfiles: state.showVolumeProfiles,
+        showNotes: state.showNotes,
         showIntradayLevels: state.showIntradayLevels,
         showBrokenIntradayLevels: state.showBrokenIntradayLevels,
         showH1ImpulseCandidates: state.showH1ImpulseCandidates,

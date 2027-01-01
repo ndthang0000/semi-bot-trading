@@ -710,9 +710,7 @@ Không nên build chart engine từ đầu ở MVP.
 - Hotkey toàn app: `1` Chart, `2` Dashboard, `3` Journal, `4` Weekly Journal, `5` Calm và `?` mở bảng hướng dẫn.
 - Hotkey riêng khi ở Chart: `T` chuyển H1/M15, `V` bật/tắt trade overlays và `R` reload dữ liệu tương đương nút Reload trên toolbar.
 - Drawing toolbar nằm nổi bên trong chart, kéo thả bằng grip và nhớ vị trí trên thiết bị. `M` mở Measure, `N` tạo Note, `H` tạo Horizontal Line, `F` tạo Fib Retracement, `Shift+F` tạo Fib OTE, `X` tạo Trend-Based Fib Extension, `Shift+V` mở Fixed Range Volume Profile, `Alt+C` copy giá và `Esc` về Cursor. `V` tiếp tục dành cho bật/tắt trade overlays.
-- Tren mobile, drawing toolbar va tooltip huong dan duoc an de khong che chart;
-  drawing da luu van duoc render binh thuong. Cac cong cu ve day du dung tren
-  desktop tu breakpoint `lg` tro len.
+- Trên mobile, dùng nút T để ghi chú. Thanh công cụ đầy đủ hiện trên desktop và khi tạm dừng Practice.
 - Hotkey không kích hoạt khi focus vào input, textarea, select hoặc contenteditable; khóa Weekly Review vẫn áp dụng khi điều hướng bằng phím.
 
 ## Human chart drawings
@@ -722,7 +720,10 @@ Không nên build chart engine từ đầu ở MVP.
 - Measure và Copy Price là công cụ tạm thời, không tạo dữ liệu trong database.
 - Measure dùng hai click: click điểm bắt đầu, rê để preview, click điểm kết thúc; sau đó UI tự trở về Cursor.
 - Copy Price hiển thị price guide nét đứt theo con trỏ trước khi click copy.
-- Note có thể kéo tới vị trí mới; frontend lưu lại anchor `time + price` qua PATCH API sau khi thả.
+- Nhấn `N` hoặc chọn T rồi nhấp vào chart để ghi chú. Nhấp đúp hoặc chọn bút chì để sửa. Enter xuống dòng, Ctrl+Enter hoặc nhấp ra ngoài để lưu, Esc hủy chỉnh sửa.
+- Kéo ghi chú để di chuyển, kéo góc để đổi độ rộng. Khi thả, UI lưu điểm neo hoặc chiều rộng. Khóa vị trí ngăn cả hai thao tác. Ctrl+D nhân bản ghi chú đang chọn.
+- Chọn biểu tượng tùy chỉnh để đổi màu, nền, viền hoặc chuyển giữa Text và Note. Định dạng nằm trong `properties.noteStyle`, trạng thái thu gọn trong `properties.collapsed`. Trình duyệt nhớ định dạng dùng gần nhất.
+- Bật/tắt toàn bộ ghi chú trong Layers → Text & Notes. Practice có nút Notes riêng và lưu theo phiên hoặc chế độ vẽ tạm.
 - Fib chuẩn kéo từ điểm đầu impulse tới điểm cuối impulse. Với nhịp tăng kéo low → high, nhịp giảm kéo high → low. Fib OTE làm nổi vùng hồi 0.62–0.79.
 - Trend-Based Fib Extension dùng ba click: A ở đầu impulse, B ở cuối impulse và C ở cuối nhịp hồi. Các target 0.618, 1, 1.272, 1.618, 2 và 2.618 được chiếu từ C theo biên độ A→B.
 - Drawing có optimistic `revision`; API trả `409` nếu một tab khác đã sửa hoặc xóa bản mới hơn.

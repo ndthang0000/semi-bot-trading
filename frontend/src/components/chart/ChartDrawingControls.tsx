@@ -22,11 +22,9 @@ type Props = {
   measureHasStart: boolean;
   fibExtensionAnchorCount: number;
   pendingNote: PendingChartNote | null;
-  noteContent: string;
-  chartWidth: number;
   message: string | null;
   onDelete: (drawing: ChartDrawing) => void;
-  onMoveStart: (event: React.PointerEvent<HTMLButtonElement>, drawing: ChartDrawing) => void;
+
   onRangeMoveStart: (event: React.PointerEvent<HTMLButtonElement>, drawing: ChartDrawing, anchorIndex: number) => void;
   onVolumeProfileSettingsSave: (drawing: ChartDrawing, settings: VolumeProfileSettings) => void;
   onDrawingDeselect: () => void;
@@ -35,9 +33,6 @@ type Props = {
   onPointerDown: PointerEventHandler<HTMLDivElement>;
   onPointerMove: PointerEventHandler<HTMLDivElement>;
   onPointerLeave: () => void;
-  onNoteContentChange: (content: string) => void;
-  onSaveNote: () => void;
-  onCancelNote: () => void;
 };
 
 export function ChartDrawingControls(props: Props) {
@@ -51,7 +46,7 @@ export function ChartDrawingControls(props: Props) {
         plotWidth={props.plotWidth}
         selectedId={props.selectedId}
         onDelete={props.onDelete}
-        onMoveStart={props.onMoveStart}
+
         onRangeMoveStart={props.onRangeMoveStart}
         onSelect={props.onSelect}
       />
@@ -64,6 +59,9 @@ export function ChartDrawingControls(props: Props) {
           onPointerLeave={props.onPointerLeave}
         />
       ) : null}
+      {!props.showToolbarOnMobile && !props.pendingNote && <button type="button" title="Text & Notes"
+        className="absolute bottom-9 left-3 z-[70] size-10 rounded-lg border border-slate-600 bg-slate-900 text-lg text-slate-100 lg:hidden"
+        onClick={() => props.onToolChange(props.activeTool === "note" ? "cursor" : "note")}>{props.activeTool === "note" ? "×" : "T"}</button>}
       <ChartDrawingToolbar
         showOnMobile={props.showToolbarOnMobile}
         activeTool={props.activeTool}
@@ -79,35 +77,6 @@ export function ChartDrawingControls(props: Props) {
           {drawingHint(props.activeTool, props.measureHasStart, props.fibExtensionAnchorCount)}
           <span className="ml-2 text-slate-500">Esc để hủy</span>
         </div>
-      ) : null}
-      {props.pendingNote ? (
-        <form
-          className="absolute z-[80] w-72 rounded-xl border border-amber-300/35 bg-[#17150e]/98 p-3 shadow-2xl"
-          style={{
-            left: Math.min(props.pendingNote.x + 8, Math.max(8, props.chartWidth - 296)),
-            top: Math.max(8, props.pendingNote.y - 12),
-          }}
-          onSubmit={(event) => {
-            event.preventDefault();
-            props.onSaveNote();
-          }}
-        >
-          <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-amber-200">
-            Ghi chú tại {props.pendingNote.anchor.price.toFixed(2)}
-          </label>
-          <textarea
-            autoFocus
-            className="min-h-24 w-full resize-y rounded-lg border border-white/10 bg-black/35 px-3 py-2 text-sm text-slate-100 outline-none focus:border-amber-300/60"
-            maxLength={2000}
-            placeholder="Nhập nhận định, điều kiện hoặc lưu ý..."
-            value={props.noteContent}
-            onChange={(event) => props.onNoteContentChange(event.target.value)}
-          />
-          <div className="mt-2 flex justify-end gap-2">
-            <button className="rounded-lg px-3 py-1.5 text-xs text-slate-400 hover:bg-white/5" type="button" onClick={props.onCancelNote}>Hủy</button>
-            <button className="rounded-lg bg-amber-300 px-3 py-1.5 text-xs font-bold text-amber-950 disabled:opacity-40" disabled={!props.noteContent.trim()} type="submit">Lưu note</button>
-          </div>
-        </form>
       ) : null}
       {props.message ? (
         <div className="pointer-events-none absolute bottom-16 left-1/2 z-[75] -translate-x-1/2 rounded-lg border border-emerald-400/35 bg-emerald-950/95 px-3 py-2 text-xs text-emerald-100 shadow-lg">
